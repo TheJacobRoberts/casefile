@@ -22,3 +22,27 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(rule)::text IS NULL OR rule = sqlc.narg(rule))
 ORDER BY score DESC, created_at ASC, id ASC
 LIMIT sqlc.arg(max_rows);
+
+-- name: RecordProcessedEvent :one
+-- Claims the source event. Returns a row when this call claimed it, and no rows
+-- when it is a duplicate. A stored claim whose ingested_at is a full retention
+-- (the idempotency key's lifetime) older than the new copy's is a reused key,
+-- not a duplicate, and is claimed afresh. Comparing ingested_at, not wall-clock
+-- time, keeps consumer lag from shortening or stretching the window.
+INSERT INTO processed_events (tenant_id, event_id, ingested_at)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(event_id), sqlc.arg(ingested_at))
+ON CONFLICT (tenant_id, event_id) DO UPDATE
+SET ingested_at = EXCLUDED.ingested_at, processed_at = now()
+WHERE EXCLUDED.ingested_at - processed_events.ingested_at >= sqlc.arg(retention)::interval
+RETURNING event_id;
+
+-- name: PruneProcessedEvents :execrows
+DELETE FROM processed_events WHERE processed_at < now() - sqlc.arg(retention)::interval;
+
+-- name: CloseCase :one
+-- Closes a case with a resolution. Case closing proper arrives with the
+-- casework actions; this lets tests and later code close one through sqlc.
+UPDATE cases
+SET status = 'closed', resolution = sqlc.arg(resolution), updated_at = now()
+WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
+RETURNING *;

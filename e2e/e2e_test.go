@@ -84,6 +84,48 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+// consumer runs kafka.Consume in the background. done closes when Consume
+// returns, so tests can fail fast with the real error and cleanup never waits
+// on a channel something else has drained.
+type consumer struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error // valid once done is closed
+}
+
+func startConsumer(t *testing.T, ctx context.Context, log *slog.Logger, brokers []string, group, topic string, h kafka.Handler) *consumer {
+	t.Helper()
+	cctx, cancel := context.WithCancel(ctx)
+	c := &consumer{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		c.err = kafka.Consume(cctx, log, brokers, group, topic, h)
+		close(c.done)
+	}()
+	t.Cleanup(func() {
+		if err := c.stop(); err != nil {
+			t.Errorf("consume: %v", err)
+		}
+	})
+	return c
+}
+
+// stop cancels the consumer and waits for Consume to return.
+func (c *consumer) stop() error {
+	c.cancel()
+	<-c.done
+	return c.err
+}
+
+// check fails the test now if Consume has returned on its own.
+func (c *consumer) check(t *testing.T) {
+	t.Helper()
+	select {
+	case <-c.done:
+		t.Fatalf("consume returned early: %v", c.err)
+	default:
+	}
+}
+
 func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
@@ -112,7 +154,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 	proc := &scoring.Processor{
 		Rule:     scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
 		Velocity: scoring.NewRedisVelocity(rdb),
-		Cases:    scoring.NewPostgresCases(pool),
+		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,
 	}
 	var handled atomic.Int64
@@ -123,14 +165,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 		}
 		return err
 	}
-	consumeErr := make(chan error, 1)
-	go func() { consumeErr <- kafka.Consume(ctx, log, brokers, "scorer-e2e", topic, handle) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-consumeErr; err != nil {
-			t.Errorf("consume: %v", err)
-		}
-	})
+	cons := startConsumer(t, ctx, log, brokers, "scorer-e2e", topic, handle)
 
 	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)
@@ -156,11 +191,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 	// Wait until the scorer has handled every payment sent so far, including the
 	// below-threshold accounts', before asserting they have no case.
 	eventually(t, "all 10 payments handled", func() bool {
-		select {
-		case err := <-consumeErr:
-			t.Fatalf("consume returned early: %v", err)
-		default:
-		}
+		cons.check(t)
 		return handled.Load() >= 10
 	})
 	getJSON(t, backoffice.URL+"/v1/cases", &list)
@@ -227,7 +258,7 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 	proc := &scoring.Processor{
 		Rule:     scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
 		Velocity: scoring.NewRedisVelocity(rdb),
-		Cases:    scoring.NewPostgresCases(pool),
+		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,
 	}
 	var poisoned atomic.Int64
@@ -238,22 +269,11 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 		}
 		return err
 	}
-	consumeErr := make(chan error, 1)
-	go func() { consumeErr <- kafka.Consume(ctx, log, brokers, group, topic, handle) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-consumeErr; err != nil {
-			t.Errorf("consume: %v", err)
-		}
-	})
+	cons := startConsumer(t, ctx, log, brokers, group, topic, handle)
 
 	// Positive signal: the poison record was reached and retried in place.
 	eventually(t, "poison event retried at least twice", func() bool {
-		select {
-		case err := <-consumeErr:
-			t.Fatalf("consume returned early: %v", err)
-		default:
-		}
+		cons.check(t)
 		return poisoned.Load() >= 2
 	})
 

@@ -21,9 +21,11 @@ import (
 
 type recordingCases struct{ opened int }
 
-func (r *recordingCases) OpenCase(context.Context, string, string, string, int) error {
-	r.opened++
-	return nil
+func (r *recordingCases) RecordEvent(_ context.Context, _, _, _, _ string, _ time.Time, score *int) (bool, error) {
+	if score != nil {
+		r.opened++
+	}
+	return true, nil
 }
 
 func record(t *testing.T, ev *paymentsv1.PaymentEvent) *kgo.Record {

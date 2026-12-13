@@ -28,3 +28,10 @@ type Case struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
+
+type ProcessedEvent struct {
+	TenantID    string             `json:"tenant_id"`
+	EventID     string             `json:"event_id"`
+	IngestedAt  pgtype.Timestamptz `json:"ingested_at"`
+	ProcessedAt pgtype.Timestamptz `json:"processed_at"`
+}

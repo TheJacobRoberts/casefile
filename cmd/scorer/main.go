@@ -62,10 +62,14 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	// Dedupe records live as long as ingest's idempotency keys.
+	cases := scoring.NewPostgresCases(pool, config.Duration("IDEMPOTENCY_TTL", 24*time.Hour))
+	go pruneProcessedEvents(ctx, log, cases)
+
 	proc := &scoring.Processor{
 		Rule:     rule,
 		Velocity: scoring.NewRedisVelocity(rdb),
-		Cases:    scoring.NewPostgresCases(pool),
+		Cases:    cases,
 		Log:      log,
 	}
 
@@ -104,4 +108,26 @@ func ensureTopic(ctx context.Context, log *slog.Logger, brokers []string) error 
 		}
 	}
 	return err
+}
+
+// pruneProcessedEvents deletes expired dedupe records now and then. Expired
+// records are ignored on read, so this only bounds table size.
+func pruneProcessedEvents(ctx context.Context, log *slog.Logger, cases *scoring.PostgresCases) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if n, err := cases.PruneProcessedEvents(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Warn("prune processed events failed", "error", err)
+		} else if n > 0 {
+			log.Info("pruned processed events", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }

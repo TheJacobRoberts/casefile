@@ -9,7 +9,41 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const closeCase = `-- name: CloseCase :one
+UPDATE cases
+SET status = 'closed', resolution = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at
+`
+
+type CloseCaseParams struct {
+	Resolution *string   `json:"resolution"`
+	TenantID   string    `json:"tenant_id"`
+	ID         uuid.UUID `json:"id"`
+}
+
+// Closes a case with a resolution. Case closing proper arrives with the
+// casework actions; this lets tests and later code close one through sqlc.
+func (q *Queries) CloseCase(ctx context.Context, arg CloseCaseParams) (Case, error) {
+	row := q.db.QueryRow(ctx, closeCase, arg.Resolution, arg.TenantID, arg.ID)
+	var i Case
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.AccountID,
+		&i.Rule,
+		&i.Score,
+		&i.Status,
+		&i.Resolution,
+		&i.Assignee,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
 
 const getCase = `-- name: GetCase :one
 SELECT id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at FROM cases WHERE tenant_id = $1 AND id = $2
@@ -128,6 +162,51 @@ func (q *Queries) OpenCase(ctx context.Context, arg OpenCaseParams) (Case, error
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const pruneProcessedEvents = `-- name: PruneProcessedEvents :execrows
+DELETE FROM processed_events WHERE processed_at < now() - $1::interval
+`
+
+func (q *Queries) PruneProcessedEvents(ctx context.Context, retention pgtype.Interval) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneProcessedEvents, retention)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordProcessedEvent = `-- name: RecordProcessedEvent :one
+INSERT INTO processed_events (tenant_id, event_id, ingested_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (tenant_id, event_id) DO UPDATE
+SET ingested_at = EXCLUDED.ingested_at, processed_at = now()
+WHERE EXCLUDED.ingested_at - processed_events.ingested_at >= $4::interval
+RETURNING event_id
+`
+
+type RecordProcessedEventParams struct {
+	TenantID   string             `json:"tenant_id"`
+	EventID    string             `json:"event_id"`
+	IngestedAt pgtype.Timestamptz `json:"ingested_at"`
+	Retention  pgtype.Interval    `json:"retention"`
+}
+
+// Claims the source event. Returns a row when this call claimed it, and no rows
+// when it is a duplicate. A stored claim whose ingested_at is a full retention
+// (the idempotency key's lifetime) older than the new copy's is a reused key,
+// not a duplicate, and is claimed afresh. Comparing ingested_at, not wall-clock
+// time, keeps consumer lag from shortening or stretching the window.
+func (q *Queries) RecordProcessedEvent(ctx context.Context, arg RecordProcessedEventParams) (string, error) {
+	row := q.db.QueryRow(ctx, recordProcessedEvent,
+		arg.TenantID,
+		arg.EventID,
+		arg.IngestedAt,
+		arg.Retention,
+	)
+	var event_id string
+	err := row.Scan(&event_id)
+	return event_id, err
 }
 
 const upsertAccount = `-- name: UpsertAccount :exec

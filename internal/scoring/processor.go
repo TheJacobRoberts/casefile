@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
@@ -12,10 +13,14 @@ import (
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
 )
 
-// CaseOpener records a fraud case. If the account already has an unclosed case
-// for the rule, the hit is absorbed into it.
+// CaseOpener claims a scored source event and, when the rule fired, writes the
+// case, in one transaction. If the account already has an unclosed case for the
+// rule, the hit is absorbed into it. It is idempotent on eventID: a redelivered
+// event changes nothing and reports applied == false, whether or not the rule
+// fired the first time and even if the case has since been closed. score is nil
+// when the rule did not fire.
 type CaseOpener interface {
-	OpenCase(ctx context.Context, tenantID, accountID, rule string, score int) error
+	RecordEvent(ctx context.Context, tenantID, accountID, rule, eventID string, ingestedAt time.Time, score *int) (applied bool, err error)
 }
 
 // ErrPoison marks an event that can never be scored: it does not parse or it
@@ -52,12 +57,20 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 		return err
 	}
 	score, fires := p.Rule.Score(count)
-	if !fires {
+	var hit *int
+	if fires {
+		hit = &score
+	}
+	applied, err := p.Cases.RecordEvent(ctx, ev.GetTenantId(), ev.GetAccountId(), CardTestingRule, ev.GetEventId(), ev.GetIngestedAt().AsTime(), hit)
+	if err != nil {
+		return fmt.Errorf("record event: %w", err)
+	}
+	if !applied {
+		p.Log.Info("duplicate event skipped", "event_id", ev.GetEventId(), "account_id", ev.GetAccountId())
 		return nil
 	}
-	if err := p.Cases.OpenCase(ctx, ev.GetTenantId(), ev.GetAccountId(), CardTestingRule, score); err != nil {
-		return fmt.Errorf("open case: %w", err)
+	if fires {
+		p.Log.Info("card-testing case hit recorded", "account_id", ev.GetAccountId(), "score", score, "count", count)
 	}
-	p.Log.Info("card-testing case opened", "account_id", ev.GetAccountId(), "score", score, "count", count)
 	return nil
 }

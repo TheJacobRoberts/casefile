@@ -44,6 +44,18 @@ func TestBackofficeCaseQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A closed case, created last: only status filters other than open show it.
+	if err := q.UpsertAccount(ctx, sqlc.UpsertAccountParams{TenantID: tenant.NorthwindPay, ID: "acc-closed"}); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := q.OpenCase(ctx, sqlc.OpenCaseParams{TenantID: tenant.NorthwindPay, AccountID: "acc-closed", Rule: "card_testing", Score: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution := "legitimate"
+	if _, err := q.CloseCase(ctx, sqlc.CloseCaseParams{TenantID: tenant.NorthwindPay, ID: closed.ID, Resolution: &resolution}); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), logging.New(io.Discard, "test"), prometheus.NewRegistry()))
 	defer srv.Close()
 
@@ -89,7 +101,8 @@ func TestBackofficeCaseQueue(t *testing.T) {
 	}{
 		{"sorted by score then age", "/v1/cases", []string{"acc-high", "acc-other-rule", "acc-old-low", "acc-new-low"}},
 		{"filtered by rule", "/v1/cases?rule=card_testing", []string{"acc-high", "acc-old-low", "acc-new-low"}},
-		{"no closed cases", "/v1/cases?status=closed", nil},
+		{"closed filter", "/v1/cases?status=closed", []string{"acc-closed"}},
+		{"empty status returns every status", "/v1/cases?status=", []string{"acc-high", "acc-other-rule", "acc-old-low", "acc-new-low", "acc-closed"}},
 		{"limit", "/v1/cases?limit=1", []string{"acc-high"}},
 	}
 	for _, tt := range tests {
