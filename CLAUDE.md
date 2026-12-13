@@ -4,9 +4,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Pre-code. The repo holds only `LICENSE` (MIT) and an empty `README.md`. The build plan lives in `PLAN.local.md`, which is gitignored (`*.local.md`): read it for scope, phases and rationale, but never commit it or copy its personal or career details into tracked files.
+Phase 1 in progress. The walking skeleton is in: an HTTP ingest service (`cmd/ingest`, `internal/ingest`) that validates payment events and publishes them, protobuf-encoded and keyed by account ID, to `payments.events`. Later contexts are not built yet. The build plan lives in `PLAN.local.md`, which is gitignored (`*.local.md`): read it for scope, phases and rationale, but never commit it or copy its personal or career details into tracked files.
 
-There are no build, lint or test commands yet. When they exist they go through the `Makefile` (planned: `make up`, `make demo`); update this section as they land.
+## Commands
+
+Everything goes through the `Makefile`. Dev tools (buf, golangci-lint, protoc-gen-go) are pinned as `tool` dependencies in a separate `go.tool.mod` and run with `go tool -modfile=go.tool.mod <tool>`, so no global installs are needed and the main module's dependency graph (and the Docker build) stays free of tool dependencies. Add new tools with `go get -modfile=go.tool.mod -tool <pkg>`; `go mod tidy -modfile=go.tool.mod` doesn't work in this layout, so manage tool pins only with `go get`. Keep buf on a release whose protobuf requirement is stable, so `gen/` headers show a stable protoc-gen-go. Only Go and Docker are required.
+
+- `make verify`: the single check that matters (generate-check + lint + test). Run it before finishing any ticket; CI runs the same target.
+- `make up` / `make down`: start or stop the Compose stack (Redpanda + ingest, HTTP on `localhost:8080`, Kafka on `localhost:9092`).
+- `make generate`: regenerate protobuf code into `gen/` from `api/proto/` with buf. Generated code is committed; edit the `.proto`, never `gen/`.
+- `make generate-check`: buf lint and format check, and fail if `gen/` is stale.
+- `make lint`: golangci-lint (config in `.golangci.yml`).
+- `make test`: all Go tests with `-race`, including testcontainers integration tests (needs Docker). `go test -short ./...` skips the integration tests.
+
+A 503 from ingest is ambiguous: the event may still be published, so deduplication needs a stable event identity. Ingest bounds each Kafka publish with `PUBLISH_TIMEOUT` (default 5s) and returns 503 when it fails.
+
+Try ingest: `curl -XPOST localhost:8080/v1/payments -d '{"account_id":"acc-1","amount_minor":2500,"currency":"USD"}'`. Metrics are at `/metrics`.
+
+Not yet there: `make demo`.
 
 ## What this is
 

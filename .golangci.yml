@@ -1,0 +1,18 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - bodyclose
+    - misspell
+    - unconvert
+  exclusions:
+    paths:
+      - gen
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    paths:
+      - gen

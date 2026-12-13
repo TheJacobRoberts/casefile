@@ -1,0 +1,36 @@
+name: ci
+
+on: push
+
+jobs:
+  verify:
+    name: lint, generate-check, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.tool.sum
+      # Same target developers run locally. The runner has Docker, which the
+      # testcontainers integration tests need.
+      - run: make verify
+
+  image:
+    name: image build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [ingest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          build-args: SERVICE=${{ matrix.service }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

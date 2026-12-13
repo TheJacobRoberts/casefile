@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package northwind.payments.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// PaymentEvent is the payload of records on the payments.events topic.
+// Records are keyed by account_id.
+message PaymentEvent {
+  // Unique ID assigned by ingest.
+  string event_id = 1;
+  // Always "northwind-pay" for now; kept so multi-tenancy stays open.
+  string tenant_id = 2;
+  string account_id = 3;
+  // Amount in minor units (cents). Always positive.
+  int64 amount_minor = 4;
+  // ISO 4217 code, e.g. "USD".
+  string currency = 5;
+  // Device the payment came from. Optional.
+  string device_id = 6;
+  // When the payment happened, as reported by the payment system.
+  google.protobuf.Timestamp occurred_at = 7;
+  // When ingest accepted the event.
+  google.protobuf.Timestamp ingested_at = 8;
+}
