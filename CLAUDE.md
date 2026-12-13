@@ -11,7 +11,7 @@ Phase 1 in progress. The walking skeleton is in: an HTTP ingest service (`cmd/in
 Everything goes through the `Makefile`. Dev tools (buf, golangci-lint, protoc-gen-go, sqlc, goose) are pinned as `tool` dependencies in a separate `go.tool.mod` and run with `go tool -modfile=go.tool.mod <tool>`, so no global installs are needed and the main module's dependency graph (and the Docker build) stays free of tool dependencies. Add new tools with `go get -modfile=go.tool.mod -tool <pkg>`; `go mod tidy -modfile=go.tool.mod` doesn't work in this layout, so manage tool pins only with `go get`. Keep buf on a release whose protobuf requirement is stable, so `gen/` headers show a stable protoc-gen-go. Only Go and Docker are required.
 
 - `make verify`: the single check that matters (generate-check + lint + test). Run it before finishing any ticket; CI runs the same target.
-- `make up` / `make down`: start or stop the Compose stack (Redpanda, Postgres, Redis, ingest on `localhost:8080`, backoffice on `localhost:8081`, scorer; Kafka on `localhost:9092`).
+- `make up` / `make down`: start or stop the Compose stack (Redpanda, Postgres, Redis, DynamoDB Local on `localhost:8000`, ingest on `localhost:8080`, backoffice on `localhost:8081`, scorer; Kafka on `localhost:9092`).
 - `make generate`: regenerate protobuf code into `gen/` from `api/proto/` with buf, and Postgres query code into `internal/platform/db/sqlc/` with sqlc (from `internal/platform/db/migrations` and `queries`). Generated code is committed; edit the `.proto`, migrations or queries, never the output.
 - `make generate-check`: buf lint and format check, and fail if `gen/` or the sqlc output is stale (`sqlc diff`).
 - `make lint`: golangci-lint (config in `.golangci.yml`).
@@ -21,7 +21,18 @@ A 503 from ingest is ambiguous: the event may still be published, so deduplicati
 
 Card-testing thresholds are env config on the scorer, `CARDTEST_MIN_COUNT` (5), `CARDTEST_MAX_AMOUNT_MINOR` (500) and `CARDTEST_WINDOW` (10m), read in `scoring.CardTestingFromEnv`; they are meant to move into the single rules definition later. Send 5 payments of at most 5.00 for one account via ingest and `curl localhost:8081/v1/cases` shows the case.
 
-Try ingest: `curl -XPOST localhost:8080/v1/payments -d '{"account_id":"acc-1","amount_minor":2500,"currency":"USD"}'`. Metrics are at `/metrics`.
+**Ingest API contract.** `POST /v1/payments` requires an `Idempotency-Key` header (1 to 255 characters), scoped to the tenant. Missing or invalid: 400. Bad JSON: 400; validation errors: 422 (never recorded). First use: 202 `{event_id, account_id, status}`. Same key and same normalised payload (account ID trimmed, `occurred_at` as UTC) after the first request completed: the same 202 body, with header `Idempotency-Replayed: true`, nothing published. Same key, different payload: 409, before any publish, whether the key's record is pending or complete. Publish failure or key-store outage: 503; retry with the same key and the same payload. Env: `DYNAMODB_ENDPOINT` (default `http://localhost:8000`, with dummy credentials; compose sets `http://dynamodb:8000`), `AWS_REGION` (`us-east-1`), `IDEMPOTENCY_TABLE` (`idempotency`), `IDEMPOTENCY_TTL` (`24h`). Ingest creates the table and enables TTL at startup if missing.
+
+**Idempotency flow (reserve, then complete).** The flow lives in the transport-neutral `ingest.Service.Submit(ctx, key, PaymentRequest) (Result{EventID, AccountID, Replayed}, error)`, with typed errors `ErrInvalidKey`, `ErrConflict`, `ErrUnavailable` and `*ValidationError`; the HTTP handler only maps them to status codes, and the gRPC front end (#5) must reuse `Submit` unchanged. Records live in DynamoDB (table `idempotency`, hash key `pk` = `tenant#key`; attributes `request_hash`, `event_id`, `account_id`, `status`, `expires_at`) and hold protocol-neutral result fields, not HTTP status or body. `expires_at` is the table TTL attribute (epoch seconds); DynamoDB deletes lazily, so reads also treat an expired item as absent. States:
+
+- **pending**: written by a conditional put *before* publishing. A different payload hash gets 409 immediately. The same hash proceeds to publish under the same `event_id`; this is the retry after a 503 and is never blocked or answered "in progress". Pending is never replayed, because the earlier publish's outcome is unknown.
+- **complete**: set after a successful publish. Only complete records are replayed.
+
+The ticket's "the key is recorded only after the publish succeeds" is read as "the *response* is recorded (the record marked complete) only after success". Reserving first is what stops a late-landing "failed" publish and a later different payload from both reaching Kafka under one `event_id`, and it makes concurrent first requests with different payloads resolve to one 202 and one 409 with exactly one event published. If marking complete fails after a successful publish, ingest still returns 202, counts it in `ingest_idempotency_record_failures_total`, and the key stays pending (a same-payload retry republishes the same `event_id`).
+
+**Deterministic event ID.** `event_id` is a UUIDv5 of (tenant, idempotency key), not random. A 503 is ambiguous (the first publish may land late), so a retry must publish the same `event_id` as the late copy; the dedupe in ticket #6 matches on it. Do not reintroduce random event IDs. Same-payload concurrent requests can both publish; they carry the same `event_id`.
+
+Try ingest: `curl -XPOST localhost:8080/v1/payments -H 'Idempotency-Key: demo-1' -d '{"account_id":"acc-1","amount_minor":2500,"currency":"USD"}'`. Metrics are at `/metrics`.
 
 Not yet there: `make demo`.
 
@@ -37,14 +48,14 @@ Five bounded contexts, each a package under `internal/` with its own binary unde
 
 **Shared Postgres schema.** The `accounts` and `cases` tables are shared infrastructure, not owned by one context. Migrations (goose, embedded, applied at startup under an advisory lock by both the scorer and the backoffice) and the sqlc-generated queries live in `internal/platform/db`. Scoring (the writer) and casework (the reader) each wrap `sqlc.Queries` behind their own small interface (`scoring.CaseOpener`, `casework.Reader`) and import only `internal/platform`, never each other. New tables follow the same pattern; add queries to `internal/platform/db/queries`.
 
-**Scorer delivery.** `kafka.Consume` uses a consumer group with auto-commit off and commits an offset only after the handler succeeds; a failing record is retried in place. Nothing is dropped: an unparseable or invalid event makes `scoring.Processor.Handle` return an error wrapping `scoring.ErrPoison`, so it is retried and never committed. Because records are handled one at a time, a bad event stalls the whole scorer instance, not just its partition, and consumer lag grows. The dead-letter topic arrives in ticket #20. Velocity windows use the `ingested_at` timestamp ingest sets, not the client-supplied `occurred_at`. An open case on the same account and rule absorbs further hits (partial unique index). There is no dedupe by event yet (ticket #6).
+**Scorer delivery.** `kafka.Consume` uses a consumer group with auto-commit off and commits an offset only after the handler succeeds; a failing record is retried in place. Nothing is dropped: an unparseable or invalid event makes `scoring.Processor.Handle` return an error wrapping `scoring.ErrPoison`, so it is retried and never committed. Because records are handled one at a time, a bad event stalls the whole scorer instance, not just its partition, and consumer lag grows. The dead-letter topic arrives in ticket #20. Velocity windows use the `ingested_at` timestamp ingest sets, not the client-supplied `occurred_at`. An open case on the same account and rule absorbs further hits (partial unique index). There is no dedupe by event yet (ticket #6); it can rely on the deterministic `event_id`.
 
 Flow: ingest → `payments.events` → scorer (rules + Redis velocity counters) creates cases → outbox-relay publishes `cases.events` → triage-agent writes a recommendation → an analyst in the backoffice approves an action (e.g. freezing an account).
 
 Invariants to preserve:
 
 - **Transactional outbox.** Services write domain rows and an `outbox` row in one Postgres transaction; `cmd/outbox-relay` publishes them. No dual writes to DB and Kafka.
-- **Idempotent ingest.** Duplicate requests are caught by the DynamoDB `idempotency` table.
+- **Idempotent ingest.** Duplicate requests are caught by the DynamoDB `idempotency` table, and `event_id` is derived from (tenant, key) so even an ambiguous retry is matchable.
 - **Partition keys.** Payment and action events are keyed by `account_id`, case events by `case_id`, to keep ordering per entity.
 - **Dead letters.** Unparseable events on `payments.events` go to `payments.events.dlq`, replayed by hand.
 - **Append-only audit.** Every change and every agent tool call writes `audit_log` (with `actor_kind` human/agent/system). The app's DB role has INSERT only on that table.

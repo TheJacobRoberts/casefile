@@ -49,10 +49,18 @@ func getJSON(t *testing.T, url string, v any) int {
 	return resp.StatusCode
 }
 
+var keySeq atomic.Int64
+
 func pay(t *testing.T, ingestURL, account string, amountMinor int) {
 	t.Helper()
 	body := fmt.Sprintf(`{"account_id":%q,"amount_minor":%d,"currency":"USD"}`, account, amountMinor)
-	resp, err := http.Post(ingestURL+"/v1/payments", "application/json", strings.NewReader(body)) //nolint:noctx // test
+	req, err := http.NewRequest(http.MethodPost, ingestURL+"/v1/payments", strings.NewReader(body)) //nolint:noctx // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(ingest.IdempotencyKeyHeader, fmt.Sprintf("e2e-key-%d", keySeq.Add(1)))
+	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test URL
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +98,13 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	store := testsupport.IdempotencyStore(t, time.Hour)
 	prod, err := kafka.NewProducer(brokers, topic, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(prod.Close)
-	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, log, prometheus.NewRegistry()))
+	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, store, log, prometheus.NewRegistry()))
 	t.Cleanup(ingestSrv.Close)
 
 	proc := &scoring.Processor{
@@ -194,12 +203,13 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 	if err := kafka.EnsureTopic(ctx, brokers, topic, 1); err != nil {
 		t.Fatal(err)
 	}
+	store := testsupport.IdempotencyStore(t, time.Hour)
 	prod, err := kafka.NewProducer(brokers, topic, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(prod.Close)
-	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, log, prometheus.NewRegistry()))
+	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, store, log, prometheus.NewRegistry()))
 	t.Cleanup(ingestSrv.Close)
 	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)

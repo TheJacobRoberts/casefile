@@ -42,6 +42,12 @@ services:
       timeout: 3s
       retries: 20
 
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports:
+      - "8000:8000"
+
   ingest:
     build:
       context: .
@@ -50,11 +56,14 @@ services:
     environment:
       KAFKA_BROKERS: redpanda:29092
       HTTP_ADDR: ":8080"
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
     ports:
       - "8080:8080"
     depends_on:
       redpanda:
         condition: service_healthy
+      dynamodb:
+        condition: service_started
 
   scorer:
     build:

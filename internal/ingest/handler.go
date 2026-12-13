@@ -2,27 +2,28 @@ package ingest
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
-	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
-	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
+	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
 )
 
 const maxBodyBytes = 64 << 10
+
+// IdempotencyKeyHeader names the request header that carries the idempotency
+// key. It is required on POST /v1/payments.
+const IdempotencyKeyHeader = "Idempotency-Key"
+
+// ReplayHeader is set to "true" on a response replayed from a stored record.
+const ReplayHeader = "Idempotency-Replayed"
 
 // Publisher publishes one record to the payments topic. It must return nil
 // only once the record is durably acknowledged.
@@ -31,19 +32,35 @@ type Publisher interface {
 }
 
 // Handler serves the ingest HTTP API.
+//
+// POST /v1/payments requires an Idempotency-Key header (1 to 255 characters;
+// missing or invalid is 400). Keys are scoped to the tenant. Outcomes:
+//
+//   - 202: published. The key is reserved before the publish and marked
+//     complete only after it succeeded.
+//   - 202 with Idempotency-Replayed: true: the key had completed with the same
+//     payload; the original result is returned and nothing is published.
+//   - 409: the key was seen with a different payload, whether its record is
+//     pending or complete. Nothing is published.
+//   - 503: the publish or the key store failed. Retry with the same key and
+//     payload; the key stays reserved for that payload until it expires.
+//
+// The event_id is derived deterministically from (tenant, key), so a retry
+// after an ambiguous 503 publishes the same event_id as a late copy of the
+// first attempt, and downstream dedupe can match them.
 type Handler struct {
-	pub    Publisher
-	log    *slog.Logger
-	now    func() time.Time
-	reqs   *prometheus.CounterVec
-	dur    prometheus.Histogram
-	failed prometheus.Counter
+	svc  *Service
+	log  *slog.Logger
+	now  func() time.Time
+	reqs *prometheus.CounterVec
+	dur  prometheus.Histogram
 }
 
-// NewHandler builds the ingest HTTP handler and registers its metrics on reg.
-func NewHandler(pub Publisher, log *slog.Logger, reg *prometheus.Registry) http.Handler {
+// NewHandler builds the ingest HTTP handler over a new Service and registers
+// its metrics on reg.
+func NewHandler(pub Publisher, store idempotency.Store, log *slog.Logger, reg *prometheus.Registry) http.Handler {
 	h := &Handler{
-		pub: pub,
+		svc: NewService(pub, store, log, reg),
 		log: log,
 		now: time.Now,
 		reqs: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -55,12 +72,8 @@ func NewHandler(pub Publisher, log *slog.Logger, reg *prometheus.Registry) http.
 			Help:    "Payment ingest request latency.",
 			Buckets: prometheus.DefBuckets,
 		}),
-		failed: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "ingest_publish_failures_total",
-			Help: "Payment events that could not be published to Kafka.",
-		}),
 	}
-	reg.MustRegister(h.reqs, h.dur, h.failed)
+	reg.MustRegister(h.reqs, h.dur)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/payments", h.postPayment)
@@ -99,44 +112,26 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request) int {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return h.write(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON body: unexpected data after object"})
 	}
-	// Trim so " acc-1" and "acc-1" cannot land on different partition keys.
-	req.AccountID = strings.TrimSpace(req.AccountID)
-	if errs := req.Validate(); len(errs) > 0 {
-		return h.write(w, http.StatusUnprocessableEntity, errorResponse{Error: "validation failed", Fields: errs})
-	}
-
-	now := h.now().UTC()
-	occurred := now
-	if req.OccurredAt != nil {
-		occurred = req.OccurredAt.UTC()
-	}
-	id, err := newEventID()
-	if err != nil {
-		h.log.ErrorContext(r.Context(), "generate event id", "error", err)
+	res, err := h.svc.Submit(r.Context(), r.Header.Get(IdempotencyKeyHeader), req)
+	var verr *ValidationError
+	switch {
+	case err == nil:
+		if res.Replayed {
+			w.Header().Set(ReplayHeader, "true")
+		}
+		return h.write(w, http.StatusAccepted, acceptedResponse{EventID: res.EventID, AccountID: res.AccountID, Status: "accepted"})
+	case errors.Is(err, ErrInvalidKey):
+		return h.write(w, http.StatusBadRequest, errorResponse{Error: IdempotencyKeyHeader + " header is required (1 to 255 characters)"})
+	case errors.As(err, &verr):
+		return h.write(w, http.StatusUnprocessableEntity, errorResponse{Error: "validation failed", Fields: verr.Fields})
+	case errors.Is(err, ErrConflict):
+		return h.write(w, http.StatusConflict, errorResponse{Error: ErrConflict.Error()})
+	case errors.Is(err, ErrUnavailable):
+		return h.write(w, http.StatusServiceUnavailable, errorResponse{Error: "could not publish event; retry with the same " + IdempotencyKeyHeader})
+	default:
+		h.log.ErrorContext(r.Context(), "submit payment", "error", err)
 		return h.write(w, http.StatusInternalServerError, errorResponse{Error: "internal error"})
 	}
-	ev := &paymentsv1.PaymentEvent{
-		EventId:     id,
-		TenantId:    tenant.NorthwindPay,
-		AccountId:   req.AccountID,
-		AmountMinor: req.AmountMinor,
-		Currency:    req.Currency,
-		DeviceId:    req.DeviceID,
-		OccurredAt:  timestamppb.New(occurred),
-		IngestedAt:  timestamppb.New(now),
-	}
-	payload, err := proto.Marshal(ev)
-	if err != nil {
-		h.log.ErrorContext(r.Context(), "marshal payment event", "error", err)
-		return h.write(w, http.StatusInternalServerError, errorResponse{Error: "internal error"})
-	}
-	if err := h.pub.Publish(r.Context(), []byte(ev.AccountId), payload); err != nil {
-		h.failed.Inc()
-		h.log.ErrorContext(r.Context(), "publish payment event", "event_id", id, "account_id", ev.AccountId, "error", err)
-		return h.write(w, http.StatusServiceUnavailable, errorResponse{Error: "could not publish event; retry"})
-	}
-	h.log.InfoContext(r.Context(), "payment accepted", "event_id", id, "account_id", ev.AccountId, "tenant_id", ev.TenantId)
-	return h.write(w, http.StatusAccepted, acceptedResponse{EventID: id, AccountID: ev.AccountId, Status: "accepted"})
 }
 
 func (h *Handler) write(w http.ResponseWriter, status int, body any) int {
@@ -148,10 +143,5 @@ func (h *Handler) write(w http.ResponseWriter, status int, body any) int {
 	return status
 }
 
-func newEventID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
-}
+// newEventID derives the event id from (tenant, idempotency key) as a UUIDv5,
+// so every attempt for the same key carries the same id.

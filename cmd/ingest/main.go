@@ -9,12 +9,15 @@ import (
 	"syscall"
 	"time"
 
+	ddbsdk "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 
 	"github.com/TheJacobRoberts/casefile/internal/ingest"
 	"github.com/TheJacobRoberts/casefile/internal/platform/config"
+	"github.com/TheJacobRoberts/casefile/internal/platform/dynamodb"
 	"github.com/TheJacobRoberts/casefile/internal/platform/httpserver"
+	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 )
@@ -43,6 +46,16 @@ func run(log *slog.Logger) error {
 	if err := ensureTopic(ctx, log, brokers); err != nil {
 		return err
 	}
+	table := config.String("IDEMPOTENCY_TABLE", "idempotency")
+	ddb, err := dynamodb.NewClient(ctx, config.String("DYNAMODB_ENDPOINT", "http://localhost:8000"), config.String("AWS_REGION", "us-east-1"))
+	if err != nil {
+		return err
+	}
+	if err := ensureTable(ctx, log, ddb, table); err != nil {
+		return err
+	}
+	store := idempotency.NewDynamoStore(ddb, table, config.Duration("IDEMPOTENCY_TTL", 24*time.Hour))
+
 	prod, err := kafka.NewProducer(brokers, paymentsTopic, config.Duration("PUBLISH_TIMEOUT", 5*time.Second))
 	if err != nil {
 		return err
@@ -53,7 +66,7 @@ func run(log *slog.Logger) error {
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 
 	log.Info("ingest listening", "addr", addr, "brokers", brokers, "topic", paymentsTopic)
-	return httpserver.Run(ctx, addr, ingest.NewHandler(prod, log, reg))
+	return httpserver.Run(ctx, addr, ingest.NewHandler(prod, store, log, reg))
 }
 
 // ensureTopic waits for the broker to come up, then creates the topic.
@@ -67,6 +80,26 @@ func ensureTopic(ctx context.Context, log *slog.Logger, brokers []string) error 
 			return nil
 		}
 		log.Warn("kafka not ready", "attempt", attempt, "error", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return err
+}
+
+// ensureTable waits for DynamoDB to come up, then creates the idempotency table.
+func ensureTable(ctx context.Context, log *slog.Logger, c *ddbsdk.Client, table string) error {
+	var err error
+	for attempt := 1; attempt <= 30; attempt++ {
+		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err = dynamodb.EnsureTable(tctx, c, table, idempotency.HashKey, idempotency.TTLAttribute)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		log.Warn("dynamodb not ready", "attempt", attempt, "error", err)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
