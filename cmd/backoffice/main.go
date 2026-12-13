@@ -4,14 +4,17 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 
+	"github.com/TheJacobRoberts/casefile/internal/audit"
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/platform/config"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db"
@@ -57,7 +60,7 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 2)
 	go func() {
 		log.Info("backoffice listening", "addr", addr)
-		errc <- httpserver.Run(ctx, addr, casework.NewPostgresHandlerWithCap(pool, log, reg, paymentCap))
+		errc <- httpserver.Run(ctx, addr, routes(pool, log, reg, paymentCap))
 	}()
 	go func() {
 		// The API is already up: a Kafka outage delays only the projection. If the
@@ -75,6 +78,15 @@ func run(log *slog.Logger) error {
 		err = err2
 	}
 	return err
+}
+
+// routes serves the audit query API (its own context) beside casework's API.
+// The more specific /v1/audit/ pattern wins over casework's catch-all.
+func routes(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry, paymentCap int) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/v1/audit/", audit.NewPostgresHandler(pool, log))
+	mux.Handle("/", casework.NewPostgresHandlerWithCap(pool, log, reg, paymentCap))
+	return mux
 }
 
 // ensureTopic waits for the broker to come up, then creates the topic.

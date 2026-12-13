@@ -105,7 +105,7 @@ func actionAudit(actor authz.Actor, action string, a sqlc.Action, before, after 
 	after["case_id"] = a.CaseID.String()
 	after["account_id"] = a.AccountID
 	after["kind"] = a.Kind
-	return audit.Entry{Actor: actor.ID, ActorKind: actor.Kind, Action: action, Target: audit.ActionTarget(a.ID.String()), Before: before, After: after}
+	return audit.Entry{Actor: actor.ID, ActorKind: actor.Kind, Action: action, Target: audit.ActionTarget(a.ID.String()), Before: before, After: after, CaseID: a.CaseID, AccountID: a.AccountID}
 }
 
 // Request implements ActionWorkflow. A request needs an unclosed case (a closed

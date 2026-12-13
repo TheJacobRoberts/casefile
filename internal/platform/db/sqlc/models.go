@@ -60,6 +60,8 @@ type AuditLog struct {
 	Before    []byte             `json:"before"`
 	After     []byte             `json:"after"`
 	At        pgtype.Timestamptz `json:"at"`
+	CaseID    uuid.NullUUID      `json:"case_id"`
+	AccountID *string            `json:"account_id"`
 }
 
 type Case struct {

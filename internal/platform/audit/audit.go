@@ -4,8 +4,7 @@
 // the same transaction as the change it records, so the writer lives here in
 // platform: a context passes its open transaction (or pool, for a record with no
 // accompanying change) to Write and imports nothing from another context. The
-// query side (by case, account, actor and time range) comes with the audit
-// context itself. The database role the services run as can INSERT and SELECT
+// query side (by case, account, actor and time range) is internal/audit. The database role the services run as can INSERT and SELECT
 // on audit_log but not UPDATE or DELETE, so history cannot be edited from here
 // or anywhere else in the application.
 package audit
@@ -14,6 +13,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/google/uuid"
 
 	"github.com/TheJacobRoberts/casefile/internal/platform/authz"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
@@ -44,6 +45,17 @@ type Entry struct {
 	Target string
 	Before any
 	After  any
+	// CaseID and AccountID, when set, are what the audit query API filters on. A
+	// writer sets them whenever the entry is about a case or an account (including
+	// the denial of such a request); uuid.Nil and "" mean none.
+	CaseID    uuid.UUID
+	AccountID string
+}
+
+// ForCase returns e marked as being about a case and the case's account.
+func (e Entry) ForCase(caseID uuid.UUID, accountID string) Entry {
+	e.CaseID, e.AccountID = caseID, accountID
+	return e
 }
 
 // CaseTarget returns the Target string for a case ID.
@@ -74,10 +86,17 @@ func Write(ctx context.Context, db sqlc.DBTX, e Entry) error {
 	if err != nil {
 		return err
 	}
-	err = sqlc.New(db).InsertAuditEntry(ctx, sqlc.InsertAuditEntryParams{
+	p := sqlc.InsertAuditEntryParams{
 		TenantID: tenant.NorthwindPay, Actor: e.Actor, ActorKind: string(e.ActorKind),
 		Action: e.Action, Target: e.Target, Before: before, After: after,
-	})
+	}
+	if e.CaseID != uuid.Nil {
+		p.CaseID = uuid.NullUUID{UUID: e.CaseID, Valid: true}
+	}
+	if e.AccountID != "" {
+		p.AccountID = &e.AccountID
+	}
+	err = sqlc.New(db).InsertAuditEntry(ctx, p)
 	if err != nil {
 		return fmt.Errorf("write audit entry %s: %w", e.Action, err)
 	}

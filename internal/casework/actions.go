@@ -120,7 +120,7 @@ func (r *PostgresStore) actOn(ctx context.Context, actor authz.Actor, id uuid.UU
 		target.CaseAssignee = current
 	}
 	if d := authz.Check(actor, op, target); !d.Allowed {
-		if err := audit.Write(ctx, tx, audit.Denial(actor, op, audit.CaseTarget(id.String()), d.Reason, attempted)); err != nil {
+		if err := audit.Write(ctx, tx, audit.Denial(actor, op, audit.CaseTarget(id.String()), d.Reason, attempted).ForCase(id, row.AccountID)); err != nil {
 			return err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -137,7 +137,7 @@ func (r *PostgresStore) actOn(ctx context.Context, actor authz.Actor, id uuid.UU
 // Comment implements Actions. A closed case can still be commented on.
 func (r *PostgresStore) Comment(ctx context.Context, actor authz.Actor, id uuid.UUID, text string) (TimelineEvent, error) {
 	var ev TimelineEvent
-	err := r.act(ctx, actor, id, authz.OpComment, map[string]any{"action": "comment"}, func(tx pgx.Tx, _ sqlc.Case) error {
+	err := r.act(ctx, actor, id, authz.OpComment, map[string]any{"action": "comment"}, func(tx pgx.Tx, row sqlc.Case) error {
 		text = strings.TrimSpace(text)
 		if text == "" || utf8.RuneCountInString(text) > MaxCommentLength {
 			return ErrInvalidComment
@@ -145,7 +145,7 @@ func (r *PostgresStore) Comment(ctx context.Context, actor authz.Actor, id uuid.
 		if err := audit.Write(ctx, tx, audit.Entry{
 			Actor: actor.ID, ActorKind: actor.Kind, Action: audit.ActionCaseCommented,
 			Target: audit.CaseTarget(id.String()), After: map[string]any{"text": text},
-		}); err != nil {
+		}.ForCase(id, row.AccountID)); err != nil {
 			return err
 		}
 		if err := timeline.Add(ctx, tx, tenant.NorthwindPay, id, timeline.TypeCommented, actor.ID, map[string]any{"text": text}); err != nil {
@@ -176,7 +176,7 @@ func (r *PostgresStore) Close(ctx context.Context, actor authz.Actor, id uuid.UU
 			Actor: actor.ID, ActorKind: actor.Kind, Action: audit.ActionCaseClosed, Target: audit.CaseTarget(id.String()),
 			Before: map[string]any{"status": row.Status, "resolution": nil},
 			After:  map[string]any{"status": "closed", "resolution": resolution},
-		}); err != nil {
+		}.ForCase(id, row.AccountID)); err != nil {
 			return err
 		}
 		out = toCase(updated)
@@ -212,7 +212,7 @@ func (r *PostgresStore) Reopen(ctx context.Context, actor authz.Actor, id uuid.U
 		if err := audit.Write(ctx, tx, audit.Entry{
 			Actor: actor.ID, ActorKind: actor.Kind, Action: audit.ActionCaseReopened, Target: audit.CaseTarget(id.String()),
 			Before: map[string]any{"status": "closed", "resolution": row.Resolution}, After: after,
-		}); err != nil {
+		}.ForCase(id, row.AccountID)); err != nil {
 			return err
 		}
 		out = toCase(updated)

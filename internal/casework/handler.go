@@ -178,7 +178,7 @@ func (r *PostgresStore) Assign(ctx context.Context, actor authz.Actor, id uuid.U
 	target := audit.CaseTarget(id.String())
 	if d := authz.Check(actor, op, authz.Target{CaseAssignee: current, NewAssignee: assignee}); !d.Allowed {
 		attempted := map[string]any{"assignee": assignee, "current_assignee": nilIfEmpty(current)}
-		if err := audit.Write(ctx, tx, audit.Denial(actor, op, target, d.Reason, attempted)); err != nil {
+		if err := audit.Write(ctx, tx, audit.Denial(actor, op, target, d.Reason, attempted).ForCase(id, row.AccountID)); err != nil {
 			return Case{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -213,7 +213,7 @@ func (r *PostgresStore) Assign(ctx context.Context, actor authz.Actor, id uuid.U
 		Actor: actor.ID, ActorKind: actor.Kind, Action: action, Target: target,
 		Before: map[string]any{"assignee": nilIfEmpty(current)},
 		After:  map[string]any{"assignee": assignee},
-	})
+	}.ForCase(id, row.AccountID))
 	if err != nil {
 		return Case{}, err
 	}
