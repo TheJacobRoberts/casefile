@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down generate generate-check lint test verify
+.PHONY: help up down seed-card-testing seed-background generate generate-check lint test verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -9,6 +9,12 @@ up: ## Start the full stack with Docker Compose
 
 down: ## Stop the Compose stack and remove its volumes
 	docker compose down --volumes --remove-orphans
+
+seed-card-testing: ## Replay the card-testing scenario against the Compose stack (make up first)
+	go run ./cmd/seed -scenario card-testing
+
+seed-background: ## Send 30s of synthetic background traffic to the Compose stack (make up first)
+	go run ./cmd/seed -duration 30s
 
 generate: ## Regenerate protobuf code with buf and query code with sqlc
 	go tool -modfile=go.tool.mod buf format --write
