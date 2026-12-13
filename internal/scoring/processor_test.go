@@ -29,17 +29,21 @@ type recordingCases struct {
 	claims map[string]bool
 }
 
-func (r *recordingCases) RecordEvent(_ context.Context, _, _, eventID string, _ time.Time, hits []scoring.RuleHit) (bool, error) {
+func (r *recordingCases) RecordEvent(_ context.Context, _, _, eventID string, _ time.Time, hits []scoring.RuleHit) (bool, []scoring.HitResult, error) {
 	if r.claims == nil {
 		r.claims = map[string]bool{}
 	}
 	if r.claims[eventID] {
-		return false, nil
+		return false, nil, nil
 	}
 	r.claims[eventID] = true
 	r.opened += len(hits)
 	r.hits = append(r.hits, hits...)
-	return true, nil
+	results := make([]scoring.HitResult, len(hits))
+	for i, h := range hits {
+		results[i] = scoring.HitResult{Rule: h.Rule, Opened: true}
+	}
+	return true, results, nil
 }
 
 func record(t *testing.T, ev *paymentsv1.PaymentEvent) *kgo.Record {

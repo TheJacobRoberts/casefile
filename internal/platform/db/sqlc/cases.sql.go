@@ -195,7 +195,7 @@ INSERT INTO cases (tenant_id, account_id, rule, score)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (tenant_id, account_id, rule) WHERE status IN ('open', 'in_review')
 DO UPDATE SET score = GREATEST(cases.score, EXCLUDED.score), updated_at = now()
-RETURNING id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at
+RETURNING id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at, (xmax = 0) AS opened
 `
 
 type OpenCaseParams struct {
@@ -205,16 +205,32 @@ type OpenCaseParams struct {
 	Score     int32  `json:"score"`
 }
 
+type OpenCaseRow struct {
+	ID         uuid.UUID          `json:"id"`
+	TenantID   string             `json:"tenant_id"`
+	AccountID  string             `json:"account_id"`
+	Rule       string             `json:"rule"`
+	Score      int32              `json:"score"`
+	Status     string             `json:"status"`
+	Resolution *string            `json:"resolution"`
+	Assignee   *string            `json:"assignee"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+	Opened     bool               `json:"opened"`
+}
+
 // Opens a case, or absorbs the hit into the unclosed case for the same account
-// and rule, keeping the highest score.
-func (q *Queries) OpenCase(ctx context.Context, arg OpenCaseParams) (Case, error) {
+// and rule, keeping the highest score. opened is true when this call inserted
+// the row: xmax is 0 on a freshly inserted tuple and non-zero on one the
+// conflict path updated.
+func (q *Queries) OpenCase(ctx context.Context, arg OpenCaseParams) (OpenCaseRow, error) {
 	row := q.db.QueryRow(ctx, openCase,
 		arg.TenantID,
 		arg.AccountID,
 		arg.Rule,
 		arg.Score,
 	)
-	var i Case
+	var i OpenCaseRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -226,6 +242,7 @@ func (q *Queries) OpenCase(ctx context.Context, arg OpenCaseParams) (Case, error
 		&i.Assignee,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Opened,
 	)
 	return i, err
 }

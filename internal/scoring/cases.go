@@ -9,8 +9,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	casesv1 "github.com/TheJacobRoberts/casefile/gen/northwind/cases/v1"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
+	"github.com/TheJacobRoberts/casefile/internal/platform/outbox"
 )
 
 // PostgresCases writes cases to the shared Postgres schema.
@@ -35,33 +40,69 @@ func interval(d time.Duration) pgtype.Interval {
 // rule fired, the account row and one case write per hit are in one
 // transaction, so a crash leaves all or none of them and a redelivered event is
 // a no-op for every rule, even after a case closed.
-func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (bool, error) {
+func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (bool, []HitResult, error) {
 	tx, err := c.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return false, fmt.Errorf("begin: %w", err)
+		return false, nil, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := sqlc.New(tx)
 	if _, err := q.RecordProcessedEvent(ctx, sqlc.RecordProcessedEventParams{
 		TenantID: tenantID, EventID: eventID, IngestedAt: pgtype.Timestamptz{Time: ingestedAt, Valid: true}, Retention: interval(c.retention),
 	}); errors.Is(err, pgx.ErrNoRows) {
-		return false, nil // already processed
+		return false, nil, nil // already processed
 	} else if err != nil {
-		return false, fmt.Errorf("record processed event: %w", err)
+		return false, nil, fmt.Errorf("record processed event: %w", err)
 	}
+	var results []HitResult
 	if len(hits) > 0 {
 		if err := q.UpsertAccount(ctx, sqlc.UpsertAccountParams{TenantID: tenantID, ID: accountID}); err != nil {
-			return false, fmt.Errorf("upsert account: %w", err)
+			return false, nil, fmt.Errorf("upsert account: %w", err)
 		}
 		for _, h := range hits {
-			if _, err := q.OpenCase(ctx, sqlc.OpenCaseParams{
+			cs, err := q.OpenCase(ctx, sqlc.OpenCaseParams{
 				TenantID: tenantID, AccountID: accountID, Rule: h.Rule, Score: int32(h.Score), //nolint:gosec // score is 0..100
-			}); err != nil {
-				return false, fmt.Errorf("open %s case: %w", h.Rule, err)
+			})
+			if err != nil {
+				return false, nil, fmt.Errorf("open %s case: %w", h.Rule, err)
+			}
+			results = append(results, HitResult{CaseID: cs.ID.String(), Rule: h.Rule, Opened: cs.Opened})
+			if !cs.Opened {
+				continue // absorbed: the case already announced itself
+			}
+			// Written after the case row, in the same transaction: the case is
+			// never visible without its event, and a rollback drops both.
+			msg, err := caseCreatedMessage(cs)
+			if err != nil {
+				return false, nil, err
+			}
+			if _, err := outbox.Add(ctx, tx, msg); err != nil {
+				return false, nil, fmt.Errorf("outbox case-created for %s: %w", cs.ID, err)
 			}
 		}
 	}
-	return true, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return false, nil, fmt.Errorf("commit: %w", err)
+	}
+	return true, results, nil
+}
+
+// caseCreatedMessage builds the outbox row announcing a newly opened case on
+// cases.events, keyed by case ID.
+func caseCreatedMessage(cs sqlc.OpenCaseRow) (outbox.Message, error) {
+	payload, err := proto.Marshal(&casesv1.CaseEvent{
+		Type:       casesv1.CaseEvent_TYPE_CASE_CREATED,
+		CaseId:     cs.ID.String(),
+		TenantId:   cs.TenantID,
+		AccountId:  cs.AccountID,
+		Rule:       cs.Rule,
+		Score:      cs.Score,
+		OccurredAt: timestamppb.New(cs.CreatedAt.Time),
+	})
+	if err != nil {
+		return outbox.Message{}, fmt.Errorf("marshal case event: %w", err)
+	}
+	return outbox.Message{TenantID: cs.TenantID, Topic: kafka.TopicCasesEvents, Key: cs.ID.String(), Payload: payload}, nil
 }
 
 // PruneProcessedEvents deletes dedupe records older than the retention and

@@ -111,6 +111,17 @@ func (e *deliveryEnv) cases(t *testing.T, account string) []casework.Case {
 	return mine
 }
 
+// outboxRows is how many case events wait in the outbox. No relay runs in these
+// tests, so every row a case opened is still unpublished.
+func (e *deliveryEnv) outboxRows(t *testing.T) int64 {
+	t.Helper()
+	b, err := e.q.OutboxBacklog(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.Unpublished
+}
+
 func (e *deliveryEnv) closeCase(t *testing.T, id string) {
 	t.Helper()
 	cid, err := uuid.Parse(id)
@@ -162,10 +173,10 @@ func TestRedeliveryAndRepeatedHitsThroughBackoffice(t *testing.T) {
 	log := logging.New(io.Discard, "test")
 
 	t.Run("redelivered event opens no second case, even after close", func(t *testing.T) {
-		const topic = "payments.redelivery"
+		topic := testsupport.Topic("payments.redelivery")
 		prod := producer(topic)
 		cnt := &counting{proc: proc, seen: map[string]int{}}
-		cons := startConsumer(t, env.ctx, log, env.brokers, "g-redelivery", topic, cnt.handle)
+		cons := startConsumer(t, env.ctx, log, env.brokers, testsupport.Group("g-redelivery"), topic, cnt.handle)
 		now := time.Now()
 		for i := range 3 {
 			publish(t, env.ctx, prod, fmt.Sprintf("r-%d", i), "acc-r", now)
@@ -179,6 +190,10 @@ func TestRedeliveryAndRepeatedHitsThroughBackoffice(t *testing.T) {
 		got := env.cases(t, "acc-r")
 		if len(got) != 1 || got[0].Score != 60 || got[0].Status != "open" {
 			t.Fatalf("cases = %+v, want one open case with score 60", got)
+		}
+		// One case opened, so one case-created event; the redeliveries added none.
+		if n := env.outboxRows(t); n != 1 {
+			t.Fatalf("outbox rows = %d after redelivery, want 1", n)
 		}
 
 		// Close the case; a further copy must not reopen it.
@@ -209,13 +224,17 @@ func TestRedeliveryAndRepeatedHitsThroughBackoffice(t *testing.T) {
 		if open != 1 {
 			t.Errorf("open cases = %d, want 1", open)
 		}
+		// The second case announced itself; the redeliveries still added nothing.
+		if n := env.outboxRows(t); n != 2 {
+			t.Errorf("outbox rows = %d, want 2 (one per opened case)", n)
+		}
 	})
 
 	t.Run("redelivered below-threshold event after close opens no case", func(t *testing.T) {
-		const topic = "payments.belowthreshold"
+		topic := testsupport.Topic("payments.belowthreshold")
 		prod := producer(topic)
 		cnt := &counting{proc: proc, seen: map[string]int{}}
-		cons := startConsumer(t, env.ctx, log, env.brokers, "g-below", topic, cnt.handle)
+		cons := startConsumer(t, env.ctx, log, env.brokers, testsupport.Group("g-below"), topic, cnt.handle)
 		now := time.Now()
 		for i := range 3 {
 			publish(t, env.ctx, prod, fmt.Sprintf("b-%d", i), "acc-b", now)
@@ -232,10 +251,10 @@ func TestRedeliveryAndRepeatedHitsThroughBackoffice(t *testing.T) {
 	})
 
 	t.Run("repeated hits attach to the open case", func(t *testing.T) {
-		const topic = "payments.hits"
+		topic := testsupport.Topic("payments.hits")
 		prod := producer(topic)
 		cnt := &counting{proc: proc, seen: map[string]int{}}
-		cons := startConsumer(t, env.ctx, log, env.brokers, "g-hits", topic, cnt.handle)
+		cons := startConsumer(t, env.ctx, log, env.brokers, testsupport.Group("g-hits"), topic, cnt.handle)
 		now := time.Now()
 		for i := range 5 {
 			publish(t, env.ctx, prod, fmt.Sprintf("h-%d", i), "acc-h", now)
@@ -248,7 +267,7 @@ func TestRedeliveryAndRepeatedHitsThroughBackoffice(t *testing.T) {
 	})
 
 	t.Run("restart before the commit redelivers without a second case", func(t *testing.T) {
-		const topic, group = "payments.restart", "g-restart"
+		topic, group := testsupport.Topic("payments.restart"), testsupport.Group("g-restart")
 		prod := producer(topic)
 		now := time.Now()
 		for i := range 3 {
@@ -320,10 +339,10 @@ func TestRedeliveryTouchesNoCaseForAnyRule(t *testing.T) {
 		DeviceSharing: rules.DeviceSharing{MaxDevices: 2, Window: time.Minute},
 		VelocityBurst: rules.VelocityBurst{ShortWindow: time.Minute, BaselineWindow: 10 * time.Minute, Factor: 5, MinCount: 4},
 	}
-	const topic = "payments.allrules"
+	topic := testsupport.Topic("payments.allrules")
 	prod := producer(topic)
 	cnt := &counting{proc: proc, seen: map[string]int{}}
-	cons := startConsumer(t, env.ctx, log, env.brokers, "g-allrules", topic, cnt.handle)
+	cons := startConsumer(t, env.ctx, log, env.brokers, testsupport.Group("g-allrules"), topic, cnt.handle)
 	now := time.Now()
 	send := func(id, device string, at time.Time) {
 		t.Helper()

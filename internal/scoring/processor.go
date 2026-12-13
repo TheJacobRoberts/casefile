@@ -21,14 +21,28 @@ type RuleHit struct {
 	Score int
 }
 
+// HitResult is what recording one RuleHit did: the case it landed on and whether
+// that hit opened the case (true) or was absorbed into one already open (false).
+type HitResult struct {
+	CaseID string
+	Rule   string
+	Opened bool
+}
+
 // CaseOpener claims a scored source event and, for every rule that fired, writes
 // the case, all in one transaction. If the account already has an unclosed case
 // for a rule, that hit is absorbed into it. It is idempotent on eventID: a
 // redelivered event changes nothing and reports applied == false, whatever the
 // hits were the first time and even if a case has since been closed. hits is
-// empty when no rule fired; the event is claimed regardless.
+// empty when no rule fired; the event is claimed regardless. results has one
+// entry per hit, in order, and is nil when applied is false.
+//
+// A hit that opens a case also writes a case-created event to the transactional
+// outbox in the same transaction. A hit absorbed into an open case writes none:
+// the case already announced itself, and later changes to it will be their own
+// event types.
 type CaseOpener interface {
-	RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (applied bool, err error)
+	RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (applied bool, results []HitResult, err error)
 }
 
 // ErrPoison marks an event that can never be scored: it does not parse or it
@@ -101,7 +115,7 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 		}
 	}
 
-	applied, err := p.Cases.RecordEvent(ctx, tenantID, accountID, eventID, ev.GetIngestedAt().AsTime(), hits)
+	applied, results, err := p.Cases.RecordEvent(ctx, tenantID, accountID, eventID, ev.GetIngestedAt().AsTime(), hits)
 	if err != nil {
 		return fmt.Errorf("record event: %w", err)
 	}
@@ -109,8 +123,12 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 		p.Log.Info("duplicate event skipped", "event_id", eventID, "account_id", accountID)
 		return nil
 	}
-	for _, h := range hits {
-		p.Log.Info("case hit recorded", "rule", h.Rule, "account_id", accountID, "score", h.Score)
+	for i, h := range hits {
+		attrs := []any{"rule", h.Rule, "account_id", accountID, "score", h.Score}
+		if i < len(results) {
+			attrs = append(attrs, "case_id", results[i].CaseID, "opened", results[i].Opened)
+		}
+		p.Log.Info("case hit recorded", attrs...)
 	}
 	return nil
 }

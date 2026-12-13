@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/testcontainers/testcontainers-go/modules/redpanda"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/grpc/codes"
@@ -31,22 +30,8 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
 )
 
-const topic = "payments.events"
-
-func startRedpanda(t *testing.T) []string {
-	t.Helper()
-	ctx := context.Background()
-	c, err := redpanda.Run(ctx, "docker.redpanda.com/redpandadata/redpanda:v24.3.18")
-	if err != nil {
-		t.Fatalf("start redpanda: %v", err)
-	}
-	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
-	broker, err := c.KafkaSeedBroker(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return []string{broker}
-}
+// baseTopic is the production topic name; tests sharing a broker use Topic(baseTopic).
+const baseTopic = "payments.events"
 
 var keySeq atomic.Int64
 
@@ -115,7 +100,7 @@ func (f *flakyPublisher) Publish(ctx context.Context, key, value []byte) error {
 
 // endOffset returns how many records the topic holds in total. Publishes are
 // acknowledged before ingest answers, so this is exact once a request returns.
-func endOffset(t *testing.T, brokers []string) int64 {
+func endOffset(t *testing.T, brokers []string, topic string) int64 {
 	t.Helper()
 	c, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {
@@ -136,7 +121,7 @@ func endOffset(t *testing.T, brokers []string) int64 {
 	return total
 }
 
-func consumeAll(t *testing.T, brokers []string, want int) []*paymentsv1.PaymentEvent {
+func consumeAll(t *testing.T, brokers []string, topic string, want int) []*paymentsv1.PaymentEvent {
 	t.Helper()
 	consumer, err := kgo.NewClient(
 		kgo.SeedBrokers(brokers...),
@@ -185,7 +170,8 @@ func TestIdempotentIngest(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
 	}
-	brokers := startRedpanda(t)
+	brokers := testsupport.Redpanda(t)
+	topic := testsupport.Topic(baseTopic)
 	store := testsupport.IdempotencyStore(t, time.Hour)
 	if err := kafka.EnsureTopic(context.Background(), brokers, topic, 3); err != nil {
 		t.Fatal(err)
@@ -204,7 +190,7 @@ func TestIdempotentIngest(t *testing.T) {
 	var base int64
 	published := func(t *testing.T, want int64) {
 		t.Helper()
-		if got := endOffset(t, brokers) - base; got != want {
+		if got := endOffset(t, brokers, topic) - base; got != want {
 			t.Errorf("published %d events, want %d", got, want)
 		}
 		base += want
@@ -279,7 +265,7 @@ func TestIdempotentIngest(t *testing.T) {
 		published(t, 1)
 		id := eventIDOf(t, b)
 		// The last two records on the topic are the late copy and the retry.
-		evs := consumeAll(t, brokers, int(base))
+		evs := consumeAll(t, brokers, topic, int(base))
 		n := 0
 		for _, ev := range evs {
 			if ev.EventId == id {
@@ -347,7 +333,8 @@ func TestIngestAgainstRedpanda(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
 	}
-	brokers := startRedpanda(t)
+	brokers := testsupport.Redpanda(t)
+	topic := testsupport.Topic(baseTopic)
 
 	if err := kafka.EnsureTopic(context.Background(), brokers, topic, 3); err != nil {
 		t.Fatal(err)
@@ -433,16 +420,9 @@ func TestBrokerOutageReturns503WithinTimeout(t *testing.T) {
 		t.Skip("integration test needs Docker")
 	}
 	ctx := context.Background()
-	c, err := redpanda.Run(ctx, "docker.redpanda.com/redpandadata/redpanda:v24.3.18")
-	if err != nil {
-		t.Fatalf("start redpanda: %v", err)
-	}
-	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
-	broker, err := c.KafkaSeedBroker(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	brokers := []string{broker}
+	// This test stops the broker, so it cannot use the shared one.
+	c, brokers := testsupport.DedicatedRedpanda(t)
+	topic := baseTopic
 	if err := kafka.EnsureTopic(ctx, brokers, topic, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +469,7 @@ func TestBrokerOutageReturns503WithinTimeout(t *testing.T) {
 // This does not assert the record is never delivered later: a timeout is
 // ambiguous for an at-least-once producer.
 func TestUnreachableBrokerFailsFast(t *testing.T) {
-	prod, err := kafka.NewProducer([]string{"127.0.0.1:1"}, topic, time.Second)
+	prod, err := kafka.NewProducer([]string{"127.0.0.1:1"}, baseTopic, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +491,8 @@ func TestGRPCIngestAgainstRedpanda(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
 	}
-	brokers := startRedpanda(t)
+	brokers := testsupport.Redpanda(t)
+	topic := testsupport.Topic(baseTopic)
 	store := testsupport.IdempotencyStore(t, time.Hour)
 	if err := kafka.EnsureTopic(context.Background(), brokers, topic, 3); err != nil {
 		t.Fatal(err)
@@ -541,7 +522,7 @@ func TestGRPCIngestAgainstRedpanda(t *testing.T) {
 			t.Errorf("%s: err = %v, want InvalidArgument naming the field", field, err)
 		}
 	}
-	if got := endOffset(t, brokers); got != 0 {
+	if got := endOffset(t, brokers, topic); got != 0 {
 		t.Fatalf("end offset after invalid requests = %d, want 0", got)
 	}
 
@@ -549,7 +530,7 @@ func TestGRPCIngestAgainstRedpanda(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := endOffset(t, brokers); got != 1 {
+	if got := endOffset(t, brokers, topic); got != 1 {
 		t.Fatalf("end offset after publish = %d, want 1", got)
 	}
 	// Replay: same result, nothing published.
@@ -567,11 +548,11 @@ func TestGRPCIngestAgainstRedpanda(t *testing.T) {
 	if s != http.StatusAccepted || h.Get(ingest.ReplayHeader) != "true" || eventIDOf(t, b) != first.GetEventId() {
 		t.Errorf("HTTP replay = %d %s %v", s, b, h)
 	}
-	if got := endOffset(t, brokers); got != 1 {
+	if got := endOffset(t, brokers, topic); got != 1 {
 		t.Fatalf("end offset after replays and conflict = %d, want 1", got)
 	}
 
-	evs := consumeAll(t, brokers, 1)
+	evs := consumeAll(t, brokers, topic, 1)
 	ev := evs[0]
 	if ev.EventId != first.GetEventId() || ev.AccountId != "acc-42" || ev.AmountMinor != 1999 || ev.Currency != "EUR" || ev.DeviceId != "dev-7" || ev.TenantId != tenant.NorthwindPay {
 		t.Errorf("unexpected event: %v", ev)
@@ -586,7 +567,7 @@ func TestGRPCIngestAgainstRedpanda(t *testing.T) {
 	if err != nil || !res.GetReplayed() || res.GetEventId() != eventIDOf(t, b) {
 		t.Errorf("gRPC replay = %v, %v", res, err)
 	}
-	if got := endOffset(t, brokers); got != 2 {
+	if got := endOffset(t, brokers, topic); got != 2 {
 		t.Errorf("end offset = %d, want 2", got)
 	}
 }

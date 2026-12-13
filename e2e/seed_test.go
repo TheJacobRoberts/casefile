@@ -32,6 +32,7 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 		t.Skip("integration test needs Docker")
 	}
 	brokers := testsupport.Redpanda(t)
+	topic := testsupport.Topic(baseTopic)
 	pool := testsupport.Postgres(t)
 	rdb := redis.NewClient(&redis.Options{Addr: testsupport.Redis(t)})
 	t.Cleanup(func() { _ = rdb.Close() })
@@ -62,7 +63,7 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 		Log:      log,
 	}
 	var handled atomic.Int64
-	cons := startConsumer(t, ctx, log, brokers, "scorer-seed", topic, func(ctx context.Context, rec *kgo.Record) error {
+	cons := startConsumer(t, ctx, log, brokers, testsupport.Group("scorer-seed"), topic, func(ctx context.Context, rec *kgo.Record) error {
 		err := proc.Handle(ctx, rec)
 		if err == nil {
 			handled.Add(1)

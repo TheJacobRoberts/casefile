@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	casesv1 "github.com/TheJacobRoberts/casefile/gen/northwind/cases/v1"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
@@ -26,7 +29,7 @@ func TestRecordEventDedupesOnSourceEventWithinRetentionOnly(t *testing.T) {
 
 	record := func(eventID string, at time.Time, score int) bool {
 		t.Helper()
-		applied, err := cases.RecordEvent(ctx, tn, acc, eventID, at, []scoring.RuleHit{{Rule: rule, Score: score}})
+		applied, _, err := cases.RecordEvent(ctx, tn, acc, eventID, at, []scoring.RuleHit{{Rule: rule, Score: score}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,7 +37,7 @@ func TestRecordEventDedupesOnSourceEventWithinRetentionOnly(t *testing.T) {
 	}
 	below := func(eventID string, at time.Time) bool {
 		t.Helper()
-		applied, err := cases.RecordEvent(ctx, tn, acc, eventID, at, nil)
+		applied, _, err := cases.RecordEvent(ctx, tn, acc, eventID, at, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +126,7 @@ func TestRecordEventWritesEveryHitUnderOneClaim(t *testing.T) {
 	t0 := time.Now()
 	hits := []scoring.RuleHit{{Rule: rules.CardTestingName, Score: 60}, {Rule: rules.DeviceSharingName, Score: 70}, {Rule: rules.VelocityBurstName, Score: 80}}
 
-	applied, err := cases.RecordEvent(ctx, tn, acc, "m1", t0, hits)
+	applied, _, err := cases.RecordEvent(ctx, tn, acc, "m1", t0, hits)
 	if err != nil || !applied {
 		t.Fatalf("first delivery: applied=%v err=%v", applied, err)
 	}
@@ -144,7 +147,7 @@ func TestRecordEventWritesEveryHitUnderOneClaim(t *testing.T) {
 	}
 
 	higher := []scoring.RuleHit{{Rule: rules.CardTestingName, Score: 99}, {Rule: rules.DeviceSharingName, Score: 99}, {Rule: rules.VelocityBurstName, Score: 99}}
-	if applied, err := cases.RecordEvent(ctx, tn, acc, "m1", t0.Add(time.Second), higher); err != nil || applied {
+	if applied, _, err := cases.RecordEvent(ctx, tn, acc, "m1", t0.Add(time.Second), higher); err != nil || applied {
 		t.Fatalf("redelivery: applied=%v err=%v, want skipped", applied, err)
 	}
 	for rule, c := range list() {
@@ -155,10 +158,77 @@ func TestRecordEventWritesEveryHitUnderOneClaim(t *testing.T) {
 
 	// A failing write rolls back the claim, so the redelivery decides it then.
 	bad := []scoring.RuleHit{{Rule: rules.CardTestingName, Score: 60}, {Rule: rules.VelocityBurstName, Score: 500}}
-	if _, err := cases.RecordEvent(ctx, tn, "acc-bad", "m2", t0, bad); err == nil {
+	if _, _, err := cases.RecordEvent(ctx, tn, "acc-bad", "m2", t0, bad); err == nil {
 		t.Fatal("score out of range accepted")
 	}
-	if applied, err := cases.RecordEvent(ctx, tn, "acc-bad", "m2", t0, bad[:1]); err != nil || !applied {
+	if applied, _, err := cases.RecordEvent(ctx, tn, "acc-bad", "m2", t0, bad[:1]); err != nil || !applied {
 		t.Fatalf("retry after rollback: applied=%v err=%v, want applied", applied, err)
+	}
+}
+
+// A hit that opens a case writes one case-created outbox row, keyed by the case
+// ID, in the same transaction. A hit absorbed into the open case writes none, and
+// neither does a redelivered event or a transaction that rolls back.
+func TestRecordEventWritesCaseCreatedOutboxRowOnlyWhenACaseOpens(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	ctx := context.Background()
+	pool := testsupport.Postgres(t)
+	cases := scoring.NewPostgresCases(pool, 24*time.Hour)
+	q := sqlc.New(pool)
+	const tn, acc = tenant.NorthwindPay, "acc-outbox"
+	t0 := time.Now()
+	rows := func() []sqlc.Outbox {
+		t.Helper()
+		r, err := q.ListUnpublishedOutbox(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	applied, res, err := cases.RecordEvent(ctx, tn, acc, "o1", t0, []scoring.RuleHit{{Rule: rules.CardTestingName, Score: 60}, {Rule: rules.DeviceSharingName, Score: 70}})
+	if err != nil || !applied || len(res) != 2 || !res[0].Opened || !res[1].Opened || res[0].Rule != rules.CardTestingName || res[0].CaseID == res[1].CaseID {
+		t.Fatalf("first delivery: applied=%v res=%+v err=%v, want two opened results", applied, res, err)
+	}
+	got := rows()
+	if len(got) != 2 {
+		t.Fatalf("outbox rows = %d, want one per opened case", len(got))
+	}
+	for i, row := range got {
+		var ev casesv1.CaseEvent
+		if err := proto.Unmarshal(row.Payload, &ev); err != nil {
+			t.Fatal(err)
+		}
+		if row.Topic != "cases.events" || row.Key != res[i].CaseID || row.TenantID != tn {
+			t.Errorf("row %d = topic %q key %q tenant %q, want cases.events keyed by case %s", i, row.Topic, row.Key, row.TenantID, res[i].CaseID)
+		}
+		if ev.GetType() != casesv1.CaseEvent_TYPE_CASE_CREATED || ev.GetCaseId() != res[i].CaseID || ev.GetAccountId() != acc ||
+			ev.GetRule() != res[i].Rule || ev.GetTenantId() != tn || ev.GetOccurredAt() == nil || ev.GetScore() != int32(60+10*i) {
+			t.Errorf("payload %d = %v", i, &ev)
+		}
+	}
+
+	// Redelivery of the same event: nothing new.
+	if applied, res, err := cases.RecordEvent(ctx, tn, acc, "o1", t0.Add(time.Second), []scoring.RuleHit{{Rule: rules.CardTestingName, Score: 90}}); err != nil || applied || res != nil {
+		t.Fatalf("redelivery: applied=%v res=%v err=%v", applied, res, err)
+	}
+	// A new event whose hit is absorbed into the open case: reported, not announced.
+	applied, res, err = cases.RecordEvent(ctx, tn, acc, "o2", t0, []scoring.RuleHit{{Rule: rules.CardTestingName, Score: 65}})
+	if err != nil || !applied || len(res) != 1 || res[0].Opened || res[0].CaseID != got[0].Key {
+		t.Fatalf("absorbed hit: applied=%v res=%+v err=%v, want the first case, not opened", applied, res, err)
+	}
+	if n := len(rows()); n != 2 {
+		t.Fatalf("outbox rows = %d after a redelivery and an absorbed hit, want still 2", n)
+	}
+
+	// A failing write rolls back the cases and their outbox rows together.
+	bad := []scoring.RuleHit{{Rule: rules.CardTestingName, Score: 60}, {Rule: rules.VelocityBurstName, Score: 500}}
+	if _, _, err := cases.RecordEvent(ctx, tn, "acc-rollback", "o3", t0, bad); err == nil {
+		t.Fatal("score out of range accepted")
+	}
+	if n := len(rows()); n != 2 {
+		t.Fatalf("outbox rows = %d after a rolled-back transaction, want still 2", n)
 	}
 }

@@ -41,6 +41,17 @@ type Case struct {
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
 
+type Outbox struct {
+	ID          int64              `json:"id"`
+	TenantID    string             `json:"tenant_id"`
+	Topic       string             `json:"topic"`
+	Key         string             `json:"key"`
+	Payload     []byte             `json:"payload"`
+	Headers     []byte             `json:"headers"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	PublishedAt pgtype.Timestamptz `json:"published_at"`
+}
+
 type ProcessedEvent struct {
 	TenantID    string             `json:"tenant_id"`
 	EventID     string             `json:"event_id"`

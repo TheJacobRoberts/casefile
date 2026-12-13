@@ -10,6 +10,13 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+// Topic names shared between contexts. Payment events are keyed by account ID and
+// case events by case ID.
+const (
+	TopicPaymentsEvents = "payments.events"
+	TopicCasesEvents    = "cases.events"
+)
+
 // EnsureTopic creates the topic if it does not exist. It is safe to call from
 // every service at startup.
 func EnsureTopic(ctx context.Context, brokers []string, topic string, partitions int32) error {
@@ -59,4 +66,28 @@ func (a *Admin) Committed(ctx context.Context, group, topic string) (int64, erro
 		}
 	})
 	return total, nil
+}
+
+// EndOffsets returns how many records topic holds in total (the sum of its
+// partitions' end offsets; exact for a topic that has never been trimmed). It is
+// mainly for tests and tooling.
+func EndOffsets(ctx context.Context, brokers []string, topic string) (int64, error) {
+	c, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+	if err != nil {
+		return 0, fmt.Errorf("create kafka client: %w", err)
+	}
+	defer c.Close()
+	ends, err := kadm.NewClient(c).ListEndOffsets(ctx, topic)
+	if err != nil {
+		return 0, fmt.Errorf("list end offsets: %w", err)
+	}
+	var total int64
+	var firstErr error
+	ends.Each(func(o kadm.ListedOffset) {
+		if o.Err != nil && firstErr == nil {
+			firstErr = o.Err
+		}
+		total += o.Offset
+	})
+	return total, firstErr
 }

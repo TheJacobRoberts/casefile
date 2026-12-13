@@ -31,7 +31,8 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/scoring"
 )
 
-const topic = "payments.events"
+// baseTopic is the production topic name; tests share one broker and use Topic(baseTopic).
+const baseTopic = "payments.events"
 
 type caseList struct {
 	Cases []casework.Case `json:"cases"`
@@ -138,6 +139,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 		t.Skip("integration test needs Docker")
 	}
 	brokers := testsupport.Redpanda(t)
+	topic := testsupport.Topic(baseTopic)
 	pool := testsupport.Postgres(t)
 	rdb := redis.NewClient(&redis.Options{Addr: testsupport.Redis(t)})
 	t.Cleanup(func() { _ = rdb.Close() })
@@ -172,7 +174,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 		}
 		return err
 	}
-	cons := startConsumer(t, ctx, log, brokers, "scorer-e2e", topic, handle)
+	cons := startConsumer(t, ctx, log, brokers, testsupport.Group("scorer-e2e"), topic, handle)
 
 	backoffice := httptest.NewServer(casework.NewPostgresHandler(pool, log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)
@@ -234,6 +236,7 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 		t.Skip("integration test needs Docker")
 	}
 	brokers := testsupport.Redpanda(t)
+	topic := testsupport.Topic(baseTopic)
 	pool := testsupport.Postgres(t)
 	rdb := redis.NewClient(&redis.Options{Addr: testsupport.Redis(t)})
 	t.Cleanup(func() { _ = rdb.Close() })
@@ -261,7 +264,7 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 		pay(t, ingestSrv.URL, "acc-behind", 100)
 	}
 
-	const group = "scorer-poison"
+	group := testsupport.Group("scorer-poison")
 	proc := &scoring.Processor{
 		Rules:    rules.Set{CardTesting: rules.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute}},
 		Velocity: scoring.NewRedisVelocity(rdb),

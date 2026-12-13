@@ -5,6 +5,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -21,7 +22,7 @@ type Producer struct {
 	timeout time.Duration
 }
 
-// NewProducer connects a producer for a single topic. publishTimeout bounds
+// NewProducer connects a producer with a default topic (which PublishTo can override). publishTimeout bounds
 // every Publish call, including while the broker is unreachable.
 func NewProducer(brokers []string, topic string, publishTimeout time.Duration) (*Producer, error) {
 	c, err := kgo.NewClient(
@@ -40,24 +41,45 @@ func NewProducer(brokers []string, topic string, publishTimeout time.Duration) (
 	return &Producer{client: c, topic: topic, timeout: publishTimeout}, nil
 }
 
-// Publish sends one record and waits for the acknowledgement.
+// Publish sends one record to the producer's topic and waits for the
+// acknowledgement.
 func (p *Producer) Publish(ctx context.Context, key, value []byte) error {
+	return p.PublishTo(ctx, "", key, value, nil)
+}
+
+// PublishTo sends one record to topic (the producer's own topic when empty) with
+// optional headers and waits for the acknowledgement. The outbox relay uses it,
+// since each row names its own topic.
+func (p *Producer) PublishTo(ctx context.Context, topic string, key, value []byte, headers map[string]string) error {
+	if topic == "" {
+		topic = p.topic
+	}
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
+	rec := &kgo.Record{Topic: topic, Key: key, Value: value}
+	// Sorted, so the same row always produces the same record.
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		rec.Headers = append(rec.Headers, kgo.RecordHeader{Key: name, Value: []byte(headers[name])})
+	}
 	// Wait on ctx ourselves: ProduceSync can block past the context when a
 	// request is in flight on a connection to a dead broker.
 	done := make(chan error, 1)
-	p.client.Produce(ctx, &kgo.Record{Key: key, Value: value}, func(_ *kgo.Record, err error) {
+	p.client.Produce(ctx, rec, func(_ *kgo.Record, err error) {
 		done <- err
 	})
 	select {
 	case err := <-done:
 		if err != nil {
-			return fmt.Errorf("publish to %s: %w", p.topic, err)
+			return fmt.Errorf("publish to %s: %w", topic, err)
 		}
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("publish to %s: %w", p.topic, ctx.Err())
+		return fmt.Errorf("publish to %s: %w", topic, ctx.Err())
 	}
 }
 

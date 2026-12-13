@@ -73,7 +73,8 @@ func TestConsumeRetriesInPlaceAndCommitsAfterSuccess(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
 	}
-	const topic, group, failures = "retry.events", "retry-group", 3
+	const failures = 3
+	topic, group := testsupport.Topic("retry.events"), testsupport.Group("retry-group")
 	brokers := testsupport.Redpanda(t)
 	ctx := context.Background()
 	if err := kafka.EnsureTopic(ctx, brokers, topic, 1); err != nil {
@@ -132,7 +133,8 @@ func TestConsumeDoesNotCommitRevokedPartition(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
 	}
-	const topic, group, perPartition = "rebalance.events", "rebalance-group", 2
+	const perPartition = 2
+	topic, group := testsupport.Topic("rebalance.events"), testsupport.Group("rebalance-group")
 	brokers := testsupport.Redpanda(t)
 	ctx := context.Background()
 	if err := kafka.EnsureTopic(ctx, brokers, topic, 2); err != nil {

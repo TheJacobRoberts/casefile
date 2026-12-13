@@ -5,12 +5,14 @@ ON CONFLICT (tenant_id, id) DO NOTHING;
 
 -- name: OpenCase :one
 -- Opens a case, or absorbs the hit into the unclosed case for the same account
--- and rule, keeping the highest score.
+-- and rule, keeping the highest score. opened is true when this call inserted
+-- the row: xmax is 0 on a freshly inserted tuple and non-zero on one the
+-- conflict path updated.
 INSERT INTO cases (tenant_id, account_id, rule, score)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (tenant_id, account_id, rule) WHERE status IN ('open', 'in_review')
 DO UPDATE SET score = GREATEST(cases.score, EXCLUDED.score), updated_at = now()
-RETURNING *;
+RETURNING *, (xmax = 0) AS opened;
 
 -- name: GetCase :one
 SELECT * FROM cases WHERE tenant_id = $1 AND id = $2;
