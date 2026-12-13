@@ -104,17 +104,22 @@ services:
       redis:
         condition: service_healthy
 
+  # Serves the analyst API and consumes payments.events into its own read model
+  # (own consumer group) for the account context on a case.
   backoffice:
     build:
       context: .
       args:
         SERVICE: backoffice
     environment:
+      KAFKA_BROKERS: redpanda:29092
       DATABASE_URL: postgres://casefile_app:casefile_app@postgres:5432/casefile
       HTTP_ADDR: ":8081"
     ports:
       - "8081:8081"
     depends_on:
+      redpanda:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       migrate:

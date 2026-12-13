@@ -255,18 +255,28 @@ type Deps struct {
 	Cases    Reader
 	Assigner Assigner
 	Timeline TimelineReader
+	Accounts AccountReader
 	Actions  Actions
 	Auth     Authenticator
 	Denials  DenialRecorder
 	Log      *slog.Logger
 	Registry *prometheus.Registry
+	// MaxPayments is the per-account payment cap the consumer keeps; the account
+	// endpoint never returns more. Zero means DefaultPaymentCap.
+	MaxPayments int
 }
 
 // NewPostgresHandler builds the handler with every collaborator backed by pool.
 // The pool should connect as the application role.
 func NewPostgresHandler(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry) http.Handler {
+	return NewPostgresHandlerWithCap(pool, log, reg, DefaultPaymentCap)
+}
+
+// NewPostgresHandlerWithCap is NewPostgresHandler for a consumer configured to
+// keep maxPayments payments per account.
+func NewPostgresHandlerWithCap(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry, maxPayments int) http.Handler {
 	store := NewPostgresStore(pool)
-	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Actions: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg})
+	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
 }
 
 type api struct {
@@ -282,6 +292,7 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("GET /v1/cases", a.authenticated(authz.OpViewCase, a.listCases))
 	mux.HandleFunc("GET /v1/cases/{id}", a.authenticated(authz.OpViewCase, a.getCase))
 	mux.HandleFunc("GET /v1/cases/{id}/events", a.authenticated(authz.OpViewCase, a.getTimeline))
+	mux.HandleFunc("GET /v1/cases/{id}/account", a.authenticated(authz.OpViewCase, a.getAccount))
 	mux.HandleFunc("POST /v1/cases/{id}/comments", a.authenticated("", a.postComment))
 	mux.HandleFunc("POST /v1/cases/{id}/close", a.authenticated("", a.postClose))
 	mux.HandleFunc("POST /v1/cases/{id}/reopen", a.authenticated("", a.postReopen))

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -130,12 +131,19 @@ func TestScenariosSendWhatTheRulesNeed(t *testing.T) {
 	devices := map[string]bool{}
 	for _, p := range sent {
 		devices[p.DeviceID] = true
-		if p.AmountMinor <= rs.CardTesting.MaxAmountMinor || p.AccountID != "seed-devring-u" {
-			t.Errorf("payment %+v should be a large payment from the ring account", p)
+		if p.AmountMinor <= rs.CardTesting.MaxAmountMinor || !strings.HasPrefix(p.AccountID, "seed-devring-u") {
+			t.Errorf("payment %+v should be a large payment from the ring account or a linked one", p)
 		}
 	}
-	if len(sent) != 3 || len(devices) != 3 {
-		t.Errorf("ring sent %d payments over %d devices, want 3 over 3", len(sent), len(devices))
+	// Three ring payments over three devices, then one payment each from two
+	// linked accounts on devices the ring already used.
+	if len(sent) != 3+RingLinkedAccounts || len(devices) != 3 {
+		t.Errorf("ring sent %d payments over %d devices, want %d over 3", len(sent), len(devices), 3+RingLinkedAccounts)
+	}
+	for i, p := range sent[3:] {
+		if p.AccountID == "seed-devring-u" || p.DeviceID != sent[i].DeviceID {
+			t.Errorf("linked payment %+v should come from another account on a ring device", p)
+		}
 	}
 
 	sent = nil

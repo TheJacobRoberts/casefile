@@ -16,6 +16,25 @@ type Account struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AccountDevice struct {
+	TenantID  string             `json:"tenant_id"`
+	DeviceID  string             `json:"device_id"`
+	AccountID string             `json:"account_id"`
+	FirstSeen pgtype.Timestamptz `json:"first_seen"`
+	LastSeen  pgtype.Timestamptz `json:"last_seen"`
+}
+
+type AccountPayment struct {
+	TenantID    string             `json:"tenant_id"`
+	EventID     string             `json:"event_id"`
+	AccountID   string             `json:"account_id"`
+	AmountMinor int64              `json:"amount_minor"`
+	Currency    string             `json:"currency"`
+	DeviceID    *string            `json:"device_id"`
+	OccurredAt  pgtype.Timestamptz `json:"occurred_at"`
+	IngestedAt  pgtype.Timestamptz `json:"ingested_at"`
+}
+
 type AuditLog struct {
 	TenantID  string             `json:"tenant_id"`
 	ID        int64              `json:"id"`

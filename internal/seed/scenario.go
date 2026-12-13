@@ -93,9 +93,16 @@ func CardTesting(ctx context.Context, env Env) error {
 // aimed at other rules do not also look like card testing.
 func bigAmount(env Env) int64 { return max(1000, env.Rules.CardTesting.MaxAmountMinor+1) }
 
+// RingLinkedAccounts is how many other accounts the shared-device-ring scenario
+// has pay from the ring's devices.
+const RingLinkedAccounts = 2
+
 // SharedDeviceRing uses one fresh account from one more distinct device than the
 // device-sharing rule allows inside its window, then waits for the
-// device_sharing case. Amounts are large so only that rule fires.
+// device_sharing case. Amounts are large so only that rule fires. Two other
+// accounts each make one payment from one of the ring's devices, so the case's
+// account context shows linked accounts. They stay far below every rule's
+// threshold and open no case.
 func SharedDeviceRing(ctx context.Context, env Env) error {
 	r := env.Rules.DeviceSharing
 	if !r.Enabled() {
@@ -113,6 +120,16 @@ func SharedDeviceRing(ctx context.Context, env Env) error {
 	}
 	if elapsed := time.Since(start); elapsed >= r.Window {
 		return fmt.Errorf("sending took %s, longer than the %s window, so the threshold was not crossed inside it", elapsed, r.Window)
+	}
+	for i := range min(RingLinkedAccounts, n) {
+		p := Payment{
+			AccountID:   fmt.Sprintf("%s-linked-%d", account, i+1),
+			AmountMinor: bigAmount(env),
+			DeviceID:    fmt.Sprintf("seed-ring-%s-%d", env.Client.RunID, i+1),
+		}
+		if err := env.Client.Send(ctx, p); err != nil {
+			return err
+		}
 	}
 	return confirmCase(ctx, env, "shared-device-ring", account, rules.DeviceSharingName)
 }
