@@ -1,0 +1,250 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { setToken } from "./auth";
+
+const kase = {
+  id: "c1",
+  tenant_id: "t",
+  account_id: "acct-9",
+  rule: "card_testing",
+  score: 80,
+  status: "open",
+  resolution: null,
+  assignee: null,
+  created_at: "2026-01-02T10:00:00Z",
+  updated_at: "2026-01-02T10:00:00Z",
+};
+
+type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function stub(handler: Handler) {
+  fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    Promise.resolve(handler(new URL(String(input), "http://localhost"), init)),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+}
+
+function requested(): URL[] {
+  return fetchMock.mock.calls.map((c) => new URL(String(c[0]), "http://localhost"));
+}
+
+beforeEach(() => setToken("dev-token-analyst-1"));
+afterEach(() => vi.unstubAllGlobals());
+
+describe("sign-in", () => {
+  it("shows sign-in without a token and sends the chosen dev token", async () => {
+    setToken(null);
+    stub(() => json({ cases: [] }));
+    render(<App />);
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Sign in as lead-1" }));
+    await screen.findByText("No cases match these filters.");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.headers).toEqual({ Authorization: "Bearer dev-token-lead-1" });
+  });
+
+  it("accepts a pasted token", async () => {
+    setToken(null);
+    stub(() => json({ cases: [] }));
+    render(<App />);
+    await userEvent.type(screen.getByLabelText(/paste a bearer token/i), "my-token");
+    await userEvent.click(screen.getByRole("button", { name: "Use token" }));
+    await screen.findByText("No cases match these filters.");
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({
+      Authorization: "Bearer my-token",
+    });
+  });
+
+  it("returns to sign-in on a 401", async () => {
+    stub(() => json({ error: "unauthorized" }, 401));
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+});
+
+describe("queue", () => {
+  it("lists cases with their fields", async () => {
+    stub(() => json({ cases: [kase, { ...kase, id: "c2", rule: "velocity_burst", score: 60, assignee: "analyst-2" }] }));
+    render(<App />);
+    const rows = await screen.findAllByRole("row");
+    expect(rows).toHaveLength(3);
+    const first = within(rows[1]);
+    expect(first.getByText("card testing")).toBeInTheDocument();
+    expect(first.getByText("80")).toBeInTheDocument();
+    expect(first.getByText("open")).toBeInTheDocument();
+    expect(first.getByText("unassigned")).toBeInTheDocument();
+    expect(first.getByText("acct-9")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("analyst-2")).toBeInTheDocument();
+  });
+
+  it("changes the request when filters change", async () => {
+    stub(() => json({ cases: [kase] }));
+    render(<App />);
+    await screen.findByRole("table");
+    expect(requested().at(-1)!.search).toBe("?status=open");
+
+    await userEvent.selectOptions(screen.getByLabelText("Status"), "closed");
+    await waitFor(() => expect(requested().at(-1)!.searchParams.get("status")).toBe("closed"));
+
+    await userEvent.selectOptions(screen.getByLabelText("Rule"), "device_sharing");
+    await waitFor(() => expect(requested().at(-1)!.searchParams.get("rule")).toBe("device_sharing"));
+
+    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "unassigned");
+    await waitFor(() => expect(requested().at(-1)!.searchParams.get("assignee")).toBe("unassigned"));
+
+    await userEvent.selectOptions(screen.getByLabelText("Status"), "All");
+    await waitFor(() => {
+      const last = requested().at(-1)!;
+      expect(last.searchParams.get("status")).toBe("");
+      expect(last.searchParams.get("rule")).toBe("device_sharing");
+    });
+  });
+
+  it("shows an empty state", async () => {
+    stub(() => json({ cases: [] }));
+    render(<App />);
+    expect(await screen.findByText("No cases match these filters.")).toBeInTheDocument();
+  });
+
+  it("shows an error", async () => {
+    stub(() => json({ error: "internal error" }, 500));
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load cases: internal error");
+  });
+
+  it("shows loading before the response arrives", () => {
+    stub(() => new Promise<Response>(() => {}) as unknown as Response);
+    render(<App />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading cases");
+  });
+});
+
+describe("case detail", () => {
+  const detail: Handler = (url) => {
+    switch (url.pathname) {
+      case "/v1/cases":
+        return json({ cases: [kase] });
+      case "/v1/cases/c1":
+        return json(kase);
+      case "/v1/cases/c1/events":
+        return json({
+          events: [
+            { id: 1, type: "created", actor: "scorer", payload: {}, at: "2026-01-02T10:00:00Z" },
+            { id: 2, type: "rule_hit", actor: "scorer", payload: { rule: "card_testing", score: 80 }, at: "2026-01-02T10:00:01Z" },
+            { id: 3, type: "commented", actor: "analyst-1", payload: { text: "Looks like testing" }, at: "2026-01-02T10:05:00Z" },
+            { id: 4, type: "action_requested", actor: "analyst-1", payload: { kind: "freeze" }, at: "2026-01-02T10:06:00Z" },
+          ],
+        });
+      case "/v1/cases/c1/account":
+        return json({
+          account_id: "acct-9",
+          status: "active",
+          payments: [
+            { event_id: "e1", amount_minor: 150, currency: "USD", device_id: "dev-a", occurred_at: "2026-01-02T09:59:00Z", ingested_at: "2026-01-02T09:59:00Z" },
+          ],
+          devices: [{ device_id: "dev-a", first_seen: "2026-01-02T09:59:00Z", last_seen: "2026-01-02T09:59:00Z" }],
+          linked_accounts: [{ account_id: "acct-linked", shared_devices: ["dev-a", "dev-b"] }],
+        });
+      case "/v1/cases/c1/actions":
+        return json({
+          actions: [
+            { id: "a1", case_id: "c1", account_id: "acct-9", kind: "freeze", state: "requested", requested_by: "analyst-1", decided_by: null, decision_reason: null, requested_at: "2026-01-02T10:06:00Z", decided_at: null, executed_at: null },
+          ],
+        });
+    }
+    return json({ error: "not found" }, 404);
+  };
+
+  it("opens from the queue and renders every section", async () => {
+    stub(detail);
+    render(<App />);
+    await userEvent.click(await screen.findByRole("link", { name: "card testing" }));
+
+    expect(await screen.findByRole("heading", { name: "Case" })).toBeInTheDocument();
+    expect(await screen.findByText("Case opened")).toBeInTheDocument();
+
+    // Timeline: oldest first, readable labels, comment text.
+    const items = within(screen.getAllByRole("list")[0]).getAllByRole("listitem");
+    expect(items.map((li) => li.querySelector("strong")!.textContent)).toEqual([
+      "Case opened",
+      "Rule hit",
+      "Comment added",
+      "Action requested",
+    ]);
+    expect(screen.getByText("Looks like testing")).toBeInTheDocument();
+
+    // Account context.
+    expect(screen.getByText(/status:/)).toHaveTextContent("status: active");
+    expect(screen.getByText("$1.50")).toBeInTheDocument();
+    expect(screen.getByText("dev-a")).toBeInTheDocument();
+
+    // Linked accounts and their shared devices.
+    expect(screen.getByText(/acct-linked/)).toHaveTextContent("acct-linked, shared devices: dev-a, dev-b");
+
+    // Actions, read only.
+    expect(await screen.findByText(/freeze \(requested\)/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /approve|reject|close|comment|assign|freeze/i })).toBeNull();
+
+    // All requests carried the token and were reads.
+    for (const call of fetchMock.mock.calls) {
+      const init = call[1] as RequestInit;
+      expect(init.headers).toEqual({ Authorization: "Bearer dev-token-analyst-1" });
+      expect(init.method).toBeUndefined();
+    }
+  });
+
+  it("goes back to the queue", async () => {
+    stub(detail);
+    render(<App />);
+    await userEvent.click(await screen.findByRole("link", { name: "card testing" }));
+    await userEvent.click(await screen.findByRole("link", { name: "Back to queue" }));
+    expect(await screen.findByRole("heading", { name: "Case queue" })).toBeInTheDocument();
+  });
+
+  it("shows empty states for sections with nothing", async () => {
+    stub((url) => {
+      if (url.pathname.endsWith("/events")) return json({ events: [] });
+      if (url.pathname.endsWith("/actions")) return json({ actions: [] });
+      if (url.pathname.endsWith("/account"))
+        return json({ account_id: "acct-9", status: "unknown", payments: [], devices: [], linked_accounts: [] });
+      return json(kase);
+    });
+    window.location.hash = "#/cases/c1";
+    render(<App />);
+    expect(await screen.findByText("No events yet.")).toBeInTheDocument();
+    expect(screen.getByText("No payments recorded.")).toBeInTheDocument();
+    expect(screen.getByText("No linked accounts.")).toBeInTheDocument();
+    expect(screen.getByText("No actions on this case.")).toBeInTheDocument();
+  });
+
+  it("shows an error for the case and for a failing section independently", async () => {
+    stub((url) => {
+      if (url.pathname.endsWith("/events")) return json({ error: "boom" }, 500);
+      if (url.pathname.endsWith("/account")) return json({ error: "account gone" }, 404);
+      if (url.pathname.endsWith("/actions")) return json({ actions: [] });
+      return json({ error: "case not found" }, 404);
+    });
+    window.location.hash = "#/cases/c1";
+    render(<App />);
+    expect(await screen.findByText("Could not load case: case not found")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load timeline: boom")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load account: account gone")).toBeInTheDocument();
+  });
+
+  it("returns to sign-in on a 401 from the detail view", async () => {
+    stub(() => json({ error: "unauthorized" }, 401));
+    window.location.hash = "#/cases/c1";
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+});

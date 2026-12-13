@@ -14,6 +14,11 @@ jobs:
           cache-dependency-path: |
             go.sum
             go.tool.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       # Same target developers run locally. The runner has Docker, which the
       # testcontainers integration tests need.
       - run: make verify

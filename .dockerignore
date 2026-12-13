@@ -2,3 +2,5 @@
 .github
 .claude
 *.local.md
+web
+node_modules

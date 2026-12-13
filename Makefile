@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test verify
+.PHONY: help up down seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test web-install web-dev web-test web-typecheck web-build verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -36,4 +36,24 @@ lint: ## Run golangci-lint
 test: ## Run all Go tests, including testcontainers integration tests (needs Docker)
 	go test -race -count=1 -p 2 ./...
 
-verify: generate-check lint test ## generate-check + lint + test
+web-install: ## Install web dependencies from package-lock.json (npm ci)
+	cd web && npm ci
+
+# verify and the other web targets install first if node_modules is missing, so
+# Go-only workflows never need Node and a fresh checkout still works.
+web/node_modules/.package-lock.json: web/package-lock.json
+	cd web && npm ci
+
+web-dev: web/node_modules/.package-lock.json ## Run the analyst UI dev server on localhost:5173, proxying /v1 to the Compose backoffice (make up first)
+	cd web && npm run dev
+
+web-typecheck: web/node_modules/.package-lock.json ## Typecheck the analyst UI
+	cd web && npm run typecheck
+
+web-test: web/node_modules/.package-lock.json ## Run the analyst UI tests (Vitest)
+	cd web && npm test
+
+web-build: web/node_modules/.package-lock.json ## Typecheck and build the analyst UI into web/dist
+	cd web && npm run build
+
+verify: generate-check lint test web-typecheck web-test ## generate-check + lint + test + web typecheck and tests
