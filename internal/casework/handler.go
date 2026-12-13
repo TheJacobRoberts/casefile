@@ -257,6 +257,7 @@ type Deps struct {
 	Timeline TimelineReader
 	Accounts AccountReader
 	Actions  Actions
+	Workflow ActionWorkflow
 	Auth     Authenticator
 	Denials  DenialRecorder
 	Log      *slog.Logger
@@ -276,7 +277,7 @@ func NewPostgresHandler(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Re
 // keep maxPayments payments per account.
 func NewPostgresHandlerWithCap(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry, maxPayments int) http.Handler {
 	store := NewPostgresStore(pool)
-	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
+	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
 }
 
 type api struct {
@@ -296,6 +297,11 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /v1/cases/{id}/comments", a.authenticated("", a.postComment))
 	mux.HandleFunc("POST /v1/cases/{id}/close", a.authenticated("", a.postClose))
 	mux.HandleFunc("POST /v1/cases/{id}/reopen", a.authenticated("", a.postReopen))
+	mux.HandleFunc("GET /v1/cases/{id}/actions", a.authenticated(authz.OpViewCase, a.listCaseActions))
+	mux.HandleFunc("POST /v1/cases/{id}/actions", a.authenticated("", a.postAction))
+	mux.HandleFunc("GET /v1/actions", a.authenticated(authz.OpViewCase, a.listActions))
+	mux.HandleFunc("POST /v1/actions/{id}/approve", a.authenticated("", a.postApprove))
+	mux.HandleFunc("POST /v1/actions/{id}/reject", a.authenticated("", a.postReject))
 	mux.HandleFunc("PUT /v1/cases/{id}/assignee", a.authenticated("", a.assignCase))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

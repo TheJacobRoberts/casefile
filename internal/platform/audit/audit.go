@@ -28,6 +28,10 @@ const (
 	ActionCaseCommented    = "case.commented"
 	ActionCaseClosed       = "case.closed"
 	ActionCaseReopened     = "case.reopened"
+	ActionRequested        = "action.requested"
+	ActionApproved         = "action.approved"
+	ActionRejected         = "action.rejected"
+	ActionExecuted         = "action.executed"
 )
 
 // Entry is one audit record. Before and After are marshalled to JSON; nil means
@@ -44,6 +48,9 @@ type Entry struct {
 
 // CaseTarget returns the Target string for a case ID.
 func CaseTarget(id string) string { return "case:" + id }
+
+// ActionTarget returns the Target string for an action ID.
+func ActionTarget(id string) string { return "action:" + id }
 
 // Denial builds the entry for a refused request: who tried which operation on
 // what, and why it was refused. attempted describes the request (for example the

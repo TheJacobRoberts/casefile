@@ -22,6 +22,11 @@ const (
 	TypeCommented  = "commented"
 	TypeClosed     = "closed"
 	TypeReopened   = "reopened"
+
+	TypeActionRequested = "action_requested"
+	TypeActionApproved  = "action_approved"
+	TypeActionRejected  = "action_rejected"
+	TypeActionExecuted  = "action_executed"
 )
 
 // SystemActor is the actor recorded for entries the scorer writes.

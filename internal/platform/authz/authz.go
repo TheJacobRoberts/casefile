@@ -65,7 +65,10 @@ type Target struct {
 	CaseAssignee string
 	// NewAssignee is who an assign or reassign would make the assignee.
 	NewAssignee string
-	// RequestedBy is who requested the action an approve or reject is about.
+	// RequestedBy is who requested the action an approve or reject is about. It
+	// must be filled in from the action row: Check fails closed, denying approve
+	// and reject when it is empty, so a caller that forgets it cannot bypass
+	// four-eyes.
 	RequestedBy string
 }
 
@@ -153,8 +156,11 @@ func Check(actor Actor, op Operation, target Target) Decision {
 		if target.CaseAssignee != "" && target.CaseAssignee != actor.ID && rank(actor.Role) < rank(RoleLead) {
 			return deny("case is already assigned to " + target.CaseAssignee)
 		}
-	case OpApprove:
-		if target.RequestedBy == actor.ID {
+	case OpApprove, OpReject:
+		if target.RequestedBy == "" {
+			return deny("the action's requester is unknown")
+		}
+		if op == OpApprove && target.RequestedBy == actor.ID {
 			return deny("a user may not approve an action they requested")
 		}
 	}

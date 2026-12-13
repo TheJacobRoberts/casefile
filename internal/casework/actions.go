@@ -86,6 +86,15 @@ func toTimelineEvent(e sqlc.CaseEvent) TimelineEvent {
 // then fn makes the change. fn's error rolls everything back.
 func (r *PostgresStore) act(ctx context.Context, actor authz.Actor, id uuid.UUID, op authz.Operation, attempted map[string]any,
 	fn func(tx pgx.Tx, row sqlc.Case) error) error {
+	return r.actOn(ctx, actor, id, op, attempted, nil, fn)
+}
+
+// actOn is act with a hook that runs after the case is locked and before the
+// permission check, to lock further rows and build the authz target from them
+// (an approval needs the action's requester). It may only read and lock: the
+// check still precedes every write. A nil resolve uses the case's assignee.
+func (r *PostgresStore) actOn(ctx context.Context, actor authz.Actor, id uuid.UUID, op authz.Operation, attempted map[string]any,
+	resolve func(tx pgx.Tx, row sqlc.Case) (authz.Target, error), fn func(tx pgx.Tx, row sqlc.Case) error) error {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
@@ -103,7 +112,14 @@ func (r *PostgresStore) act(ctx context.Context, actor authz.Actor, id uuid.UUID
 	if row.Assignee != nil {
 		current = *row.Assignee
 	}
-	if d := authz.Check(actor, op, authz.Target{CaseAssignee: current}); !d.Allowed {
+	target := authz.Target{CaseAssignee: current}
+	if resolve != nil {
+		if target, err = resolve(tx, row); err != nil {
+			return err
+		}
+		target.CaseAssignee = current
+	}
+	if d := authz.Check(actor, op, target); !d.Allowed {
 		if err := audit.Write(ctx, tx, audit.Denial(actor, op, audit.CaseTarget(id.String()), d.Reason, attempted)); err != nil {
 			return err
 		}
@@ -241,9 +257,14 @@ func (a *api) writeActionError(w http.ResponseWriter, what string, err error) {
 		writeError(w, http.StatusForbidden, denied.Error())
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, "case not found")
-	case errors.Is(err, ErrAlreadyClosed), errors.Is(err, ErrNotClosed), errors.Is(err, ErrReopenConflict):
+	case errors.Is(err, ErrActionNotFound):
+		writeError(w, http.StatusNotFound, "action not found")
+	case errors.Is(err, ErrAlreadyClosed), errors.Is(err, ErrNotClosed), errors.Is(err, ErrReopenConflict),
+		errors.Is(err, ErrCaseClosedForAction), errors.Is(err, ErrAlreadyFrozen), errors.Is(err, ErrNotFrozen),
+		errors.Is(err, ErrDuplicatePending), errors.Is(err, ErrNotPending), errors.Is(err, ErrStaleAction):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, ErrInvalidResolution), errors.Is(err, ErrInvalidComment):
+	case errors.Is(err, ErrInvalidResolution), errors.Is(err, ErrInvalidComment),
+		errors.Is(err, ErrInvalidKind), errors.Is(err, ErrInvalidReason):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		a.log().Error(what, "error", err)

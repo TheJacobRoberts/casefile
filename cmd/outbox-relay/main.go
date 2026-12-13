@@ -75,12 +75,17 @@ func run(log *slog.Logger) error {
 	return err
 }
 
-// ensureTopic waits for the broker to come up, then creates cases.events.
+// ensureTopic waits for the broker to come up, then creates the topics the outbox
+// publishes to (cases.events and actions.events).
 func ensureTopic(ctx context.Context, log *slog.Logger, brokers []string) error {
 	var err error
 	for attempt := 1; attempt <= 30; attempt++ {
 		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = kafka.EnsureTopic(tctx, brokers, kafka.TopicCasesEvents, topicPartitions)
+		for _, topic := range []string{kafka.TopicCasesEvents, kafka.TopicActionsEvents} {
+			if err = kafka.EnsureTopic(tctx, brokers, topic, topicPartitions); err != nil {
+				break
+			}
+		}
 		cancel()
 		if err == nil {
 			return nil

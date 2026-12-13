@@ -33,7 +33,7 @@ func TestCheckRolePermissions(t *testing.T) {
 		}
 		for _, role := range []Role{analyst, lead, admin} {
 			a := Actor{ID: "u1", Kind: KindHuman, Role: role}
-			target := Target{NewAssignee: "u1"}
+			target := Target{NewAssignee: "u1", RequestedBy: "someone-else"}
 			got := Check(a, op, target)
 			wantAllowed := false
 			for _, r := range allowed {
@@ -90,6 +90,10 @@ func TestCheckTargets(t *testing.T) {
 		{"lead cannot approve own request", Actor{"l1", KindHuman, RoleLead}, OpApprove, Target{RequestedBy: "l1"}, false},
 		{"admin cannot approve own request", Actor{"x1", KindHuman, RoleAdmin}, OpApprove, Target{RequestedBy: "x1"}, false},
 		{"lead may reject own request", Actor{"l1", KindHuman, RoleLead}, OpReject, Target{RequestedBy: "l1"}, true},
+		{"lead cannot approve with no requester", Actor{"l1", KindHuman, RoleLead}, OpApprove, Target{}, false},
+		{"admin cannot approve with no requester", Actor{"x1", KindHuman, RoleAdmin}, OpApprove, Target{}, false},
+		{"lead cannot reject with no requester", Actor{"l1", KindHuman, RoleLead}, OpReject, Target{}, false},
+		{"lead rejects another's request", Actor{"l1", KindHuman, RoleLead}, OpReject, Target{RequestedBy: "a1"}, true},
 		{"unknown role", Actor{"u", KindHuman, "root"}, OpViewCase, Target{}, false},
 		{"unknown kind", Actor{"u", "robot", RoleAdmin}, OpViewCase, Target{}, false},
 		{"unknown operation", Actor{"u", KindHuman, RoleAdmin}, "delete_everything", Target{}, false},

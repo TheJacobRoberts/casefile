@@ -10,11 +10,12 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-// Topic names shared between contexts. Payment events are keyed by account ID and
-// case events by case ID.
+// Topic names shared between contexts. Payment and action events are keyed by account
+// ID and case events by case ID.
 const (
 	TopicPaymentsEvents = "payments.events"
 	TopicCasesEvents    = "cases.events"
+	TopicActionsEvents  = "actions.events"
 )
 
 // EnsureTopic creates the topic if it does not exist. It is safe to call from

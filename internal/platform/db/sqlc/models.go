@@ -35,6 +35,21 @@ type AccountPayment struct {
 	IngestedAt  pgtype.Timestamptz `json:"ingested_at"`
 }
 
+type Action struct {
+	ID             uuid.UUID          `json:"id"`
+	TenantID       string             `json:"tenant_id"`
+	CaseID         uuid.UUID          `json:"case_id"`
+	AccountID      string             `json:"account_id"`
+	Kind           string             `json:"kind"`
+	State          string             `json:"state"`
+	RequestedBy    string             `json:"requested_by"`
+	DecidedBy      *string            `json:"decided_by"`
+	DecisionReason *string            `json:"decision_reason"`
+	RequestedAt    pgtype.Timestamptz `json:"requested_at"`
+	DecidedAt      pgtype.Timestamptz `json:"decided_at"`
+	ExecutedAt     pgtype.Timestamptz `json:"executed_at"`
+}
+
 type AuditLog struct {
 	TenantID  string             `json:"tenant_id"`
 	ID        int64              `json:"id"`
