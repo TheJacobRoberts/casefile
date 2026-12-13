@@ -16,6 +16,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/outbox"
+	"github.com/TheJacobRoberts/casefile/internal/platform/timeline"
 )
 
 // PostgresCases writes cases to the shared Postgres schema.
@@ -67,6 +68,18 @@ func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, ev
 				return false, nil, fmt.Errorf("open %s case: %w", h.Rule, err)
 			}
 			results = append(results, HitResult{CaseID: cs.ID.String(), Rule: h.Rule, Opened: cs.Opened})
+			// Timeline: the opening hit is "created" then "rule_hit"; an absorbed
+			// hit is just "rule_hit". The upsert above holds the case row's lock.
+			if cs.Opened {
+				if err := timeline.Add(ctx, tx, tenantID, cs.ID, timeline.TypeCreated, timeline.SystemActor,
+					map[string]any{"rule": cs.Rule, "account_id": cs.AccountID}); err != nil {
+					return false, nil, err
+				}
+			}
+			if err := timeline.Add(ctx, tx, tenantID, cs.ID, timeline.TypeRuleHit, timeline.SystemActor,
+				map[string]any{"rule": h.Rule, "score": h.Score, "event_id": eventID}); err != nil {
+				return false, nil, err
+			}
 			if !cs.Opened {
 				continue // absorbed: the case already announced itself
 			}

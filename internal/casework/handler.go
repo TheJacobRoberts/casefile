@@ -23,6 +23,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/identity"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
+	"github.com/TheJacobRoberts/casefile/internal/platform/timeline"
 )
 
 const (
@@ -204,9 +205,9 @@ func (r *PostgresStore) Assign(ctx context.Context, actor authz.Actor, id uuid.U
 	if err != nil {
 		return Case{}, err
 	}
-	action := audit.ActionCaseAssigned
+	action, eventType := audit.ActionCaseAssigned, timeline.TypeAssigned
 	if op == authz.OpReassign {
-		action = audit.ActionCaseReassigned
+		action, eventType = audit.ActionCaseReassigned, timeline.TypeReassigned
 	}
 	err = audit.Write(ctx, tx, audit.Entry{
 		Actor: actor.ID, ActorKind: actor.Kind, Action: action, Target: target,
@@ -214,6 +215,10 @@ func (r *PostgresStore) Assign(ctx context.Context, actor authz.Actor, id uuid.U
 		After:  map[string]any{"assignee": assignee},
 	})
 	if err != nil {
+		return Case{}, err
+	}
+	if err := timeline.Add(ctx, tx, tenant.NorthwindPay, id, eventType, actor.ID,
+		map[string]any{"assignee": assignee, "previous_assignee": nilIfEmpty(current)}); err != nil {
 		return Case{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -249,6 +254,8 @@ func toCase(row sqlc.Case) Case {
 type Deps struct {
 	Cases    Reader
 	Assigner Assigner
+	Timeline TimelineReader
+	Actions  Actions
 	Auth     Authenticator
 	Denials  DenialRecorder
 	Log      *slog.Logger
@@ -259,7 +266,7 @@ type Deps struct {
 // The pool should connect as the application role.
 func NewPostgresHandler(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry) http.Handler {
 	store := NewPostgresStore(pool)
-	return NewHandler(Deps{Cases: store, Assigner: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg})
+	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Actions: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg})
 }
 
 type api struct {
@@ -274,6 +281,10 @@ func NewHandler(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/cases", a.authenticated(authz.OpViewCase, a.listCases))
 	mux.HandleFunc("GET /v1/cases/{id}", a.authenticated(authz.OpViewCase, a.getCase))
+	mux.HandleFunc("GET /v1/cases/{id}/events", a.authenticated(authz.OpViewCase, a.getTimeline))
+	mux.HandleFunc("POST /v1/cases/{id}/comments", a.authenticated("", a.postComment))
+	mux.HandleFunc("POST /v1/cases/{id}/close", a.authenticated("", a.postClose))
+	mux.HandleFunc("POST /v1/cases/{id}/reopen", a.authenticated("", a.postReopen))
 	mux.HandleFunc("PUT /v1/cases/{id}/assignee", a.authenticated("", a.assignCase))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

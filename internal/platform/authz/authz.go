@@ -103,7 +103,7 @@ var minRole = map[Operation]Role{
 	OpClose:         RoleAnalyst,
 	OpRequestAction: RoleAnalyst,
 	OpReassign:      RoleLead,
-	OpReopen:        RoleLead,
+	OpReopen:        RoleAnalyst,
 	OpApprove:       RoleLead,
 	OpReject:        RoleLead,
 	OpReadAudit:     RoleLead,

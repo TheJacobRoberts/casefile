@@ -15,7 +15,7 @@ func TestCheckRolePermissions(t *testing.T) {
 		OpReassign:            {lead, admin},
 		OpComment:             {analyst, lead, admin},
 		OpClose:               {analyst, lead, admin},
-		OpReopen:              {lead, admin},
+		OpReopen:              {analyst, lead, admin},
 		OpRequestAction:       {analyst, lead, admin},
 		OpApprove:             {lead, admin},
 		OpReject:              {lead, admin},

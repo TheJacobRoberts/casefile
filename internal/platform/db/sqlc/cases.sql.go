@@ -56,8 +56,8 @@ type CloseCaseParams struct {
 	ID         uuid.UUID `json:"id"`
 }
 
-// Closes a case with a resolution. Case closing proper arrives with the
-// casework actions; this lets tests and later code close one through sqlc.
+// Closes a case with a resolution. The casework close action calls this after
+// validating the transition; tests use it to simulate a close directly.
 func (q *Queries) CloseCase(ctx context.Context, arg CloseCaseParams) (Case, error) {
 	row := q.db.QueryRow(ctx, closeCase, arg.Resolution, arg.TenantID, arg.ID)
 	var i Case
@@ -290,6 +290,38 @@ func (q *Queries) RecordProcessedEvent(ctx context.Context, arg RecordProcessedE
 	var event_id string
 	err := row.Scan(&event_id)
 	return event_id, err
+}
+
+const reopenCase = `-- name: ReopenCase :one
+UPDATE cases
+SET status = 'open', resolution = NULL, updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at
+`
+
+type ReopenCaseParams struct {
+	TenantID string    `json:"tenant_id"`
+	ID       uuid.UUID `json:"id"`
+}
+
+// Moves a closed case back to open and clears its resolution. The partial unique
+// index can refuse it when a newer case for the same account and rule is open.
+func (q *Queries) ReopenCase(ctx context.Context, arg ReopenCaseParams) (Case, error) {
+	row := q.db.QueryRow(ctx, reopenCase, arg.TenantID, arg.ID)
+	var i Case
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.AccountID,
+		&i.Rule,
+		&i.Score,
+		&i.Status,
+		&i.Resolution,
+		&i.Assignee,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const upsertAccount = `-- name: UpsertAccount :exec

@@ -2,9 +2,11 @@ package scoring_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	casesv1 "github.com/TheJacobRoberts/casefile/gen/northwind/cases/v1"
@@ -230,5 +232,75 @@ func TestRecordEventWritesCaseCreatedOutboxRowOnlyWhenACaseOpens(t *testing.T) {
 	}
 	if n := len(rows()); n != 2 {
 		t.Fatalf("outbox rows = %d after a rolled-back transaction, want still 2", n)
+	}
+}
+
+// The scorer writes the timeline in its claim transaction: "created" and
+// "rule_hit" for the opening hit, "rule_hit" for an absorbed one, nothing for a
+// duplicate, and a new case after a close starts its own timeline.
+func TestRecordEventWritesTimeline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	ctx := context.Background()
+	pool := testsupport.Postgres(t)
+	cases := scoring.NewPostgresCases(pool, 24*time.Hour)
+	q := sqlc.New(pool)
+	const tn, acc, rule = tenant.NorthwindPay, "acc-tl", rules.CardTestingName
+	t0 := time.Now()
+	hit := func(event string, score int) []scoring.HitResult {
+		t.Helper()
+		_, res, err := cases.RecordEvent(ctx, tn, acc, event, t0, []scoring.RuleHit{{Rule: rule, Score: score}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	types := func(caseID string) []string {
+		t.Helper()
+		rows, err := pool.Query(ctx, `SELECT type FROM case_events WHERE case_id = $1 ORDER BY id`, caseID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	join := func(s []string) string { return strings.Join(s, ",") }
+
+	first := hit("t1", 60)[0]
+	if got := join(types(first.CaseID)); got != "created,rule_hit" {
+		t.Fatalf("after the opening hit: %s", got)
+	}
+	hit("t2", 65)
+	hit("t1", 60) // duplicate claim
+	if got := join(types(first.CaseID)); got != "created,rule_hit,rule_hit" {
+		t.Fatalf("after an absorbed hit and a duplicate: %s", got)
+	}
+	var payload string
+	if err := pool.QueryRow(ctx, `SELECT payload::text FROM case_events WHERE case_id = $1 AND type = 'rule_hit' ORDER BY id DESC LIMIT 1`, first.CaseID).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload, `"event_id": "t2"`) || !strings.Contains(payload, `"score": 65`) {
+		t.Errorf("rule_hit payload = %s", payload)
+	}
+
+	res := "fraud"
+	if _, err := q.CloseCase(ctx, sqlc.CloseCaseParams{TenantID: tn, ID: uuid.MustParse(first.CaseID), Resolution: &res}); err != nil {
+		t.Fatal(err)
+	}
+	second := hit("t3", 60)[0]
+	if second.CaseID == first.CaseID || !second.Opened {
+		t.Fatalf("hit after close = %+v, want a new case", second)
+	}
+	if got := join(types(second.CaseID)); got != "created,rule_hit" {
+		t.Errorf("new case timeline: %s", got)
 	}
 }

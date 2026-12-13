@@ -25,6 +25,9 @@ const (
 	ActionPermissionDenied = "permission.denied"
 	ActionCaseAssigned     = "case.assigned"
 	ActionCaseReassigned   = "case.reassigned"
+	ActionCaseCommented    = "case.commented"
+	ActionCaseClosed       = "case.closed"
+	ActionCaseReopened     = "case.reopened"
 )
 
 // Entry is one audit record. Before and After are marshalled to JSON; nil means

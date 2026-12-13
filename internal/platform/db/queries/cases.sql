@@ -44,8 +44,8 @@ RETURNING event_id;
 DELETE FROM processed_events WHERE processed_at < now() - sqlc.arg(retention)::interval;
 
 -- name: CloseCase :one
--- Closes a case with a resolution. Case closing proper arrives with the
--- casework actions; this lets tests and later code close one through sqlc.
+-- Closes a case with a resolution. The casework close action calls this after
+-- validating the transition; tests use it to simulate a close directly.
 UPDATE cases
 SET status = 'closed', resolution = sqlc.arg(resolution), updated_at = now()
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
@@ -59,5 +59,14 @@ SELECT * FROM cases WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 -- name: AssignCase :one
 UPDATE cases
 SET assignee = sqlc.arg(assignee), updated_at = now()
+WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
+RETURNING *;
+
+
+-- name: ReopenCase :one
+-- Moves a closed case back to open and clears its resolution. The partial unique
+-- index can refuse it when a newer case for the same account and rule is open.
+UPDATE cases
+SET status = 'open', resolution = NULL, updated_at = now()
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 RETURNING *;
