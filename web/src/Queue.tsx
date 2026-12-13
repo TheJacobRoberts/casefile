@@ -4,12 +4,16 @@ import { formatTime, ruleLabel } from "./format";
 import type { Case } from "./types";
 import { useApi } from "./useApi";
 
+// Hardcoded: the statuses GET /v1/cases accepts (validStatuses in
+// internal/casework/handler.go, the Go source of truth). "" means all.
 const STATUSES = [
   { value: "open", label: "Open" },
   { value: "in_review", label: "In review" },
   { value: "closed", label: "Closed" },
   { value: "", label: "All" },
 ];
+// Hardcoded: there is no endpoint listing rules. Keep in step with the rule
+// names in internal/platform/rules/rules.go (the Go source of truth).
 const RULES = ["card_testing", "device_sharing", "velocity_burst"];
 
 export function Queue({ onOpen }: { onOpen: (id: string) => void }) {
@@ -53,6 +57,8 @@ export function Queue({ onOpen }: { onOpen: (id: string) => void }) {
           <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
             <option value="">Anyone</option>
             <option value="unassigned">Unassigned</option>
+            {/* Hardcoded dev users: there is no users endpoint. Source of truth is
+                internal/platform/devusers. */}
             {DEV_USERS.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.id}

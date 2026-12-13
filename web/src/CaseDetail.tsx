@@ -1,3 +1,6 @@
+import { CaseControls } from "./CaseControls";
+import { useState } from "react";
+import { useMe } from "./me";
 import { formatAmount, formatTime, ruleLabel } from "./format";
 import type { AccountContext, Case, CaseAction, CaseEvent } from "./types";
 import { useApi, type Remote } from "./useApi";
@@ -58,10 +61,13 @@ function payloadDetails(payload: CaseEvent["payload"]): string {
 
 export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
   const base = `/v1/cases/${encodeURIComponent(id)}`;
-  const kase = useApi<Case>(base);
-  const events = useApi<{ events: CaseEvent[] }>(`${base}/events`);
-  const account = useApi<AccountContext>(`${base}/account`);
-  const actions = useApi<{ actions: CaseAction[] }>(`${base}/actions`);
+  const me = useMe();
+  // Bumped after every mutation so case, timeline, account and actions refetch.
+  const [reload, setReload] = useState(0);
+  const kase = useApi<Case>(base, reload);
+  const events = useApi<{ events: CaseEvent[] }>(`${base}/events`, reload);
+  const account = useApi<AccountContext>(`${base}/account`, reload);
+  const actions = useApi<{ actions: CaseAction[] }>(`${base}/actions`, reload);
 
   return (
     <article>
@@ -99,6 +105,16 @@ export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
           <dt>Updated</dt>
           <dd>{formatTime(kase.data.updated_at)}</dd>
         </dl>
+      )}
+
+      {kase.state === "ok" && me && (
+        <CaseControls
+          kase={kase.data}
+          me={me}
+          account={account.state === "ok" ? account.data : undefined}
+          actions={actions.state === "ok" ? actions.data.actions : undefined}
+          onChanged={() => setReload((n) => n + 1)}
+        />
       )}
 
       <Section

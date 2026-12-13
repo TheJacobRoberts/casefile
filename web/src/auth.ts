@@ -4,6 +4,8 @@
 const KEY = "casefile.dev-token";
 const listeners = new Set<() => void>();
 
+// Hardcoded copy of internal/platform/devusers (the Go source of truth); the
+// backoffice has no users endpoint. Used for sign-in and assignee choices.
 export const DEV_USERS = [
   { id: "analyst-1", token: "dev-token-analyst-1" },
   { id: "analyst-2", token: "dev-token-analyst-2" },

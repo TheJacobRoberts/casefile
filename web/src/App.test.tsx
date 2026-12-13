@@ -3,40 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { setToken } from "./auth";
+import { fetchMock, json, requested, session, stub, USERS, kase, type Handler } from "./test-helpers";
 
-const kase = {
-  id: "c1",
-  tenant_id: "t",
-  account_id: "acct-9",
-  rule: "card_testing",
-  score: 80,
-  status: "open",
-  resolution: null,
-  assignee: null,
-  created_at: "2026-01-02T10:00:00Z",
-  updated_at: "2026-01-02T10:00:00Z",
-};
-
-type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>;
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status });
-}
-
-let fetchMock: ReturnType<typeof vi.fn>;
-
-function stub(handler: Handler) {
-  fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
-    Promise.resolve(handler(new URL(String(input), "http://localhost"), init)),
-  );
-  vi.stubGlobal("fetch", fetchMock);
-}
-
-function requested(): URL[] {
-  return fetchMock.mock.calls.map((c) => new URL(String(c[0]), "http://localhost"));
-}
-
-beforeEach(() => setToken("dev-token-analyst-1"));
+beforeEach(() => {
+  setToken("dev-token-analyst-1");
+  session.me = USERS.analyst;
+  window.location.hash = "";
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("sign-in", () => {
@@ -193,7 +166,7 @@ describe("case detail", () => {
 
     // Actions, read only.
     expect(await screen.findByText(/freeze \(requested\)/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /approve|reject|close|comment|assign|freeze/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /approve|reject|reassign/i })).toBeNull();
 
     // All requests carried the token and were reads.
     for (const call of fetchMock.mock.calls) {

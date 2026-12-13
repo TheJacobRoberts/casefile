@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 
 export type Remote<T> =
@@ -6,8 +6,10 @@ export type Remote<T> =
   | { state: "error"; message: string }
   | { state: "ok"; data: T };
 
-// Fetches path whenever it changes; null means "do not fetch".
-export function useApi<T>(path: string | null): Remote<T> {
+// Fetches path whenever it changes; null means "do not fetch". Bumping reload
+// refetches the same path and keeps showing the old data until the new answer
+// arrives.
+export function useApi<T>(path: string | null, reload = 0): Remote<T> {
   const [result, setResult] = useState<{ path: string | null; remote: Remote<T> }>({
     path: null,
     remote: { state: "loading" },
@@ -16,8 +18,13 @@ export function useApi<T>(path: string | null): Remote<T> {
   useEffect(() => {
     if (path === null) return;
     const ctl = new AbortController();
+    // A response that arrives after the path changed (or the component went
+    // away) must not overwrite a newer one, even if the transport ignored the
+    // abort.
     api<T>(path, ctl.signal).then(
-      (data) => setResult({ path, remote: { state: "ok", data } }),
+      (data) => {
+        if (!ctl.signal.aborted) setResult({ path, remote: { state: "ok", data } });
+      },
       (err: unknown) => {
         if (ctl.signal.aborted) return;
         setResult({
@@ -27,8 +34,40 @@ export function useApi<T>(path: string | null): Remote<T> {
       },
     );
     return () => ctl.abort();
-  }, [path]);
+  }, [path, reload]);
 
   // Stale results for a previous path count as loading.
   return result.path === path ? result.remote : { state: "loading" };
+}
+
+export interface Submitter {
+  pending: boolean;
+  error: string | null;
+  // run executes fn unless a request is already in flight (a ref, so even two
+  // clicks in the same tick post once). It resolves true on success.
+  run: (fn: () => Promise<unknown>) => Promise<boolean>;
+}
+
+export function useSubmit(): Submitter {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+
+  async function run(fn: () => Promise<unknown>): Promise<boolean> {
+    if (busy.current) return false;
+    busy.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      await fn();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+  return { pending, error, run };
 }

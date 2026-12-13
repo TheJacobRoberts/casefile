@@ -65,3 +65,16 @@ func (s *Store) UserExists(ctx context.Context, id string) (bool, error) {
 	}
 	return u.Kind == string(authz.KindHuman), nil
 }
+
+// DisplayName returns a user's display name, or ErrUnauthenticated if the user
+// does not exist.
+func (s *Store) DisplayName(ctx context.Context, id string) (string, error) {
+	u, err := sqlc.New(s.db).GetUser(ctx, sqlc.GetUserParams{TenantID: tenant.NorthwindPay, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrUnauthenticated
+	}
+	if err != nil {
+		return "", fmt.Errorf("look up user: %w", err)
+	}
+	return u.DisplayName, nil
+}

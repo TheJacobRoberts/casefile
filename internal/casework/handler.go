@@ -74,6 +74,11 @@ type Authenticator interface {
 	Authenticate(ctx context.Context, token string) (authz.Actor, error)
 }
 
+// ProfileReader looks up a user's display name for GET /v1/me.
+type ProfileReader interface {
+	DisplayName(ctx context.Context, id string) (string, error)
+}
+
 // Errors returned by an Assigner.
 var (
 	ErrCaseClosed      = errors.New("case is closed")
@@ -259,6 +264,7 @@ type Deps struct {
 	Actions  Actions
 	Workflow ActionWorkflow
 	Auth     Authenticator
+	Profiles ProfileReader
 	Denials  DenialRecorder
 	Log      *slog.Logger
 	Registry *prometheus.Registry
@@ -277,7 +283,7 @@ func NewPostgresHandler(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Re
 // keep maxPayments payments per account.
 func NewPostgresHandlerWithCap(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry, maxPayments int) http.Handler {
 	store := NewPostgresStore(pool)
-	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
+	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Auth: identity.NewStore(pool), Profiles: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
 }
 
 type api struct {
@@ -290,6 +296,7 @@ type api struct {
 func NewHandler(d Deps) http.Handler {
 	a := &api{d}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/me", a.authenticated("", a.getMe))
 	mux.HandleFunc("GET /v1/cases", a.authenticated(authz.OpViewCase, a.listCases))
 	mux.HandleFunc("GET /v1/cases/{id}", a.authenticated(authz.OpViewCase, a.getCase))
 	mux.HandleFunc("GET /v1/cases/{id}/events", a.authenticated(authz.OpViewCase, a.getTimeline))
@@ -342,6 +349,23 @@ func (a *api) authenticated(op authz.Operation, next func(http.ResponseWriter, *
 		}
 		next(w, r, actor)
 	}
+}
+
+// getMe answers who the bearer token belongs to, so a client can show only the
+// controls the role allows. Any authenticated identity may ask about itself.
+func (a *api) getMe(w http.ResponseWriter, r *http.Request, actor authz.Actor) {
+	name := ""
+	if a.Profiles != nil {
+		var err error
+		if name, err = a.Profiles.DisplayName(r.Context(), actor.ID); err != nil {
+			a.log().Error("load profile", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"id": actor.ID, "display_name": name, "role": string(actor.Role), "kind": string(actor.Kind),
+	})
 }
 
 func (a *api) log() *slog.Logger {

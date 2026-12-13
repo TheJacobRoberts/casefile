@@ -60,3 +60,10 @@ export interface CaseAction {
   decided_at: string | null;
   executed_at: string | null;
 }
+
+export interface Me {
+  id: string;
+  display_name: string;
+  role: string;
+  kind: string;
+}
