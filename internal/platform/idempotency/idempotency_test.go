@@ -57,7 +57,17 @@ func TestDynamoStore(t *testing.T) {
 	if err != nil || existing == nil || existing.RequestHash != "h" || existing.EventID != "e1" {
 		t.Errorf("second Reserve = %+v, %v, want the original record", existing, err)
 	}
-	if err := store.Complete(ctx, "t1", "k"); err != nil {
+	// Complete is conditional on the request hash the record was reserved with.
+	if err := store.Complete(ctx, "t1", "k", "h2"); err == nil {
+		t.Error("Complete with a different request hash succeeded")
+	}
+	if got, _ := store.Get(ctx, "t1", "k"); got == nil || got.Status != idempotency.Pending {
+		t.Errorf("Get after rejected Complete = %+v, want still pending", got)
+	}
+	if err := store.Complete(ctx, "t1", "missing", "h"); err == nil {
+		t.Error("Complete of a missing key succeeded")
+	}
+	if err := store.Complete(ctx, "t1", "k", "h"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := store.Get(ctx, "t1", "k"); got == nil || got.Status != idempotency.Complete || got.EventID != "e1" {

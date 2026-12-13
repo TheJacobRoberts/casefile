@@ -19,6 +19,8 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/redpanda"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
@@ -59,9 +61,19 @@ func post(t *testing.T, url, body string) (int, string) {
 // returns the status, body and response headers.
 func postKey(t *testing.T, url, key, body string) (int, string, http.Header) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, url+"/v1/payments", strings.NewReader(body))
+	status, b, h, err := tryPostKey(url, key, body)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return status, b, h
+}
+
+// tryPostKey is postKey for goroutines, which must not call t.Fatal: it
+// returns the error instead.
+func tryPostKey(url, key, body string) (int, string, http.Header, error) {
+	req, err := http.NewRequest(http.MethodPost, url+"/v1/payments", strings.NewReader(body))
+	if err != nil {
+		return 0, "", nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
@@ -69,11 +81,14 @@ func postKey(t *testing.T, url, key, body string) (int, string, http.Header) {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return 0, "", nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	b, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(b), resp.Header
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	return resp.StatusCode, string(b), resp.Header, nil
 }
 
 // flakyPublisher simulates a flaky broker. While down is set, publishes fail
@@ -182,7 +197,7 @@ func TestIdempotentIngest(t *testing.T) {
 	defer prod.Close()
 	pub := &flakyPublisher{inner: prod}
 	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(ingest.NewHandler(pub, store, logging.New(io.Discard, "test"), reg))
+	srv := httptest.NewServer(ingest.NewHandler(ingest.NewService(pub, store, logging.New(io.Discard, "test"), reg), logging.New(io.Discard, "test"), reg))
 	defer srv.Close()
 
 	// The subtests share one topic, so each asserts how many records it added.
@@ -278,6 +293,7 @@ func TestIdempotentIngest(t *testing.T) {
 
 	t.Run("concurrent first requests with different payloads: one wins, one conflicts", func(t *testing.T) {
 		statuses := make([]int, 2)
+		errs := make([]error, 2)
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for i, amount := range []int{100, 200} {
@@ -285,11 +301,16 @@ func TestIdempotentIngest(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				statuses[i], _, _ = postKey(t, srv.URL, "key-race", payloadFor(amount))
+				statuses[i], _, _, errs[i] = tryPostKey(srv.URL, "key-race", payloadFor(amount))
 			}()
 		}
 		close(start)
 		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
 		sort.Ints(statuses)
 		if statuses[0] != http.StatusAccepted || statuses[1] != http.StatusConflict {
 			t.Errorf("statuses = %v, want one 202 and one 409", statuses)
@@ -306,7 +327,7 @@ func TestEventIDIsStableAcrossAttempts(t *testing.T) {
 	var ids []string
 	for _, pub := range []ingest.Publisher{cap1, cap2} {
 		// Separate stores: each attempt looks like a first attempt, as after a 503.
-		srv := httptest.NewServer(ingest.NewHandler(pub, newMemStore(), logging.New(io.Discard, "test"), prometheus.NewRegistry()))
+		srv := httptest.NewServer(newHandler(pub, newMemStore(), logging.New(io.Discard, "test")))
 		_, body, _ := postKey(t, srv.URL, "same-key", payload)
 		srv.Close()
 		var r struct {
@@ -336,7 +357,7 @@ func TestIngestAgainstRedpanda(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer prod.Close()
-	srv := httptest.NewServer(ingest.NewHandler(prod, newMemStore(), logging.New(io.Discard, "test"), prometheus.NewRegistry()))
+	srv := httptest.NewServer(newHandler(prod, newMemStore(), logging.New(io.Discard, "test")))
 	defer srv.Close()
 
 	t.Run("rejected events name the field and publish nothing", func(t *testing.T) {
@@ -432,7 +453,7 @@ func TestBrokerOutageReturns503WithinTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer prod.Close()
-	srv := httptest.NewServer(ingest.NewHandler(prod, newMemStore(), logging.New(io.Discard, "test"), prometheus.NewRegistry()))
+	srv := httptest.NewServer(newHandler(prod, newMemStore(), logging.New(io.Discard, "test")))
 	defer srv.Close()
 
 	// Prove the path works, then take the broker away.
@@ -473,7 +494,7 @@ func TestUnreachableBrokerFailsFast(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer prod.Close()
-	srv := httptest.NewServer(ingest.NewHandler(prod, newMemStore(), logging.New(io.Discard, "test"), prometheus.NewRegistry()))
+	srv := httptest.NewServer(newHandler(prod, newMemStore(), logging.New(io.Discard, "test")))
 	defer srv.Close()
 
 	start := time.Now()
@@ -483,5 +504,89 @@ func TestUnreachableBrokerFailsFast(t *testing.T) {
 	}
 	if time.Since(start) > 4*time.Second {
 		t.Errorf("took %s, want about 1s", time.Since(start))
+	}
+}
+
+func TestGRPCIngestAgainstRedpanda(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	brokers := startRedpanda(t)
+	store := testsupport.IdempotencyStore(t, time.Hour)
+	if err := kafka.EnsureTopic(context.Background(), brokers, topic, 3); err != nil {
+		t.Fatal(err)
+	}
+	prod, err := kafka.NewProducer(brokers, topic, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.Close()
+	log := logging.New(io.Discard, "test")
+	reg := prometheus.NewRegistry()
+	svc := ingest.NewService(prod, store, log, reg)
+	c := startGRPC(t, svc, reg)
+	httpSrv := httptest.NewServer(ingest.NewHandler(svc, log, reg))
+	defer httpSrv.Close()
+
+	req := &paymentsv1.SubmitPaymentRequest{AccountId: "acc-42", AmountMinor: 1999, Currency: "EUR", DeviceId: "dev-7"}
+
+	// Invalid payments are rejected with the field and publish nothing.
+	for field, bad := range map[string]*paymentsv1.SubmitPaymentRequest{
+		"account_id":   {AmountMinor: 100, Currency: "USD"},
+		"amount_minor": {AccountId: "acc-1", Currency: "USD"},
+		"currency":     {AccountId: "acc-1", AmountMinor: 100, Currency: "ZZZ"},
+	} {
+		_, err := submit(t, c, "grpc-bad-"+field, bad)
+		if st := status.Convert(err); st.Code() != codes.InvalidArgument || !strings.Contains(st.Message(), field) {
+			t.Errorf("%s: err = %v, want InvalidArgument naming the field", field, err)
+		}
+	}
+	if got := endOffset(t, brokers); got != 0 {
+		t.Fatalf("end offset after invalid requests = %d, want 0", got)
+	}
+
+	first, err := submit(t, c, "grpc-key", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := endOffset(t, brokers); got != 1 {
+		t.Fatalf("end offset after publish = %d, want 1", got)
+	}
+	// Replay: same result, nothing published.
+	again, err := submit(t, c, "grpc-key", req)
+	if err != nil || !again.GetReplayed() || again.GetEventId() != first.GetEventId() {
+		t.Fatalf("replay = %v, %v", again, err)
+	}
+	// A different payload conflicts.
+	other := &paymentsv1.SubmitPaymentRequest{AccountId: "acc-42", AmountMinor: 2000, Currency: "EUR", DeviceId: "dev-7"}
+	if _, err := submit(t, c, "grpc-key", other); status.Code(err) != codes.AlreadyExists {
+		t.Errorf("different payload: %v, want AlreadyExists", err)
+	}
+	// The same key over HTTP replays the gRPC result.
+	s, b, h := postKey(t, httpSrv.URL, "grpc-key", `{"account_id":"acc-42","amount_minor":1999,"currency":"EUR","device_id":"dev-7"}`)
+	if s != http.StatusAccepted || h.Get(ingest.ReplayHeader) != "true" || eventIDOf(t, b) != first.GetEventId() {
+		t.Errorf("HTTP replay = %d %s %v", s, b, h)
+	}
+	if got := endOffset(t, brokers); got != 1 {
+		t.Fatalf("end offset after replays and conflict = %d, want 1", got)
+	}
+
+	evs := consumeAll(t, brokers, 1)
+	ev := evs[0]
+	if ev.EventId != first.GetEventId() || ev.AccountId != "acc-42" || ev.AmountMinor != 1999 || ev.Currency != "EUR" || ev.DeviceId != "dev-7" || ev.TenantId != tenant.NorthwindPay {
+		t.Errorf("unexpected event: %v", ev)
+	}
+
+	// The reverse: a key first used over HTTP replays over gRPC.
+	s, b, _ = postKey(t, httpSrv.URL, "http-key", `{"account_id":"acc-9","amount_minor":500,"currency":"GBP"}`)
+	if s != http.StatusAccepted {
+		t.Fatalf("HTTP: status = %d, body = %s", s, b)
+	}
+	res, err := submit(t, c, "http-key", &paymentsv1.SubmitPaymentRequest{AccountId: "acc-9", AmountMinor: 500, Currency: "GBP"})
+	if err != nil || !res.GetReplayed() || res.GetEventId() != eventIDOf(t, b) {
+		t.Errorf("gRPC replay = %v, %v", res, err)
+	}
+	if got := endOffset(t, brokers); got != 2 {
+		t.Errorf("end offset = %d, want 2", got)
 	}
 }

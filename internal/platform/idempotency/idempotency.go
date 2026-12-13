@@ -52,8 +52,9 @@ type Store interface {
 	// Reserve atomically stores rec as Pending if no live record exists and
 	// returns (nil, nil). If one exists it stores nothing and returns it.
 	Reserve(ctx context.Context, tenant, key string, rec Record) (*Record, error)
-	// Complete marks the key's record Complete.
-	Complete(ctx context.Context, tenant, key string) error
+	// Complete marks the key's record Complete, only if it still exists with
+	// the same request hash.
+	Complete(ctx context.Context, tenant, key, requestHash string) error
 }
 
 // DynamoStore is a Store backed by a DynamoDB table.
@@ -147,14 +148,17 @@ func (s *DynamoStore) Reserve(ctx context.Context, tenant, key string, rec Recor
 }
 
 // Complete implements Store.
-func (s *DynamoStore) Complete(ctx context.Context, tenant, key string) error {
+func (s *DynamoStore) Complete(ctx context.Context, tenant, key, requestHash string) error {
 	_, err := s.client.UpdateItem(ctx, &dynamodb.UpdateItemInput{
-		TableName:                 aws.String(s.table),
-		Key:                       map[string]types.AttributeValue{HashKey: &types.AttributeValueMemberS{Value: itemKey(tenant, key)}},
-		UpdateExpression:          aws.String("SET #s = :c"),
-		ConditionExpression:       aws.String("attribute_exists(" + HashKey + ")"),
-		ExpressionAttributeNames:  map[string]string{"#s": "status"},
-		ExpressionAttributeValues: map[string]types.AttributeValue{":c": &types.AttributeValueMemberS{Value: string(Complete)}},
+		TableName:                aws.String(s.table),
+		Key:                      map[string]types.AttributeValue{HashKey: &types.AttributeValueMemberS{Value: itemKey(tenant, key)}},
+		UpdateExpression:         aws.String("SET #s = :c"),
+		ConditionExpression:      aws.String("attribute_exists(" + HashKey + ") AND request_hash = :h"),
+		ExpressionAttributeNames: map[string]string{"#s": "status"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":c": &types.AttributeValueMemberS{Value: string(Complete)},
+			":h": &types.AttributeValueMemberS{Value: requestHash},
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("complete idempotency key: %w", err)

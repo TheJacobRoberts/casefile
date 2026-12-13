@@ -148,7 +148,7 @@ func (s *Service) Submit(ctx context.Context, key string, req PaymentRequest) (R
 	}
 	s.log.InfoContext(ctx, "payment accepted", "event_id", id, "account_id", ev.AccountId, "tenant_id", ev.TenantId)
 
-	if err := s.store.Complete(ctx, tenant.NorthwindPay, key); err != nil {
+	if err := s.store.Complete(ctx, tenant.NorthwindPay, key, reqHash); err != nil {
 		// The event is published, so the request succeeded. The key stays
 		// pending: a retry with the same payload republishes the same event id,
 		// which dedupe absorbs.

@@ -12,8 +12,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-
-	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
 )
 
 const maxBodyBytes = 64 << 10
@@ -56,11 +54,12 @@ type Handler struct {
 	dur  prometheus.Histogram
 }
 
-// NewHandler builds the ingest HTTP handler over a new Service and registers
-// its metrics on reg.
-func NewHandler(pub Publisher, store idempotency.Store, log *slog.Logger, reg *prometheus.Registry) http.Handler {
+// NewHandler builds the ingest HTTP handler over svc and registers its HTTP
+// metrics on reg. The Service is passed in so HTTP and gRPC share one Service
+// and one registration of its metrics.
+func NewHandler(svc *Service, log *slog.Logger, reg *prometheus.Registry) http.Handler {
 	h := &Handler{
-		svc: NewService(pub, store, log, reg),
+		svc: svc,
 		log: log,
 		now: time.Now,
 		reqs: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -142,6 +141,3 @@ func (h *Handler) write(w http.ResponseWriter, status int, body any) int {
 	}
 	return status
 }
-
-// newEventID derives the event id from (tenant, idempotency key) as a UUIDv5,
-// so every attempt for the same key carries the same id.

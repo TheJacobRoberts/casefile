@@ -1,4 +1,4 @@
-// Command ingest accepts payment events over HTTP and publishes them to Kafka.
+// Command ingest accepts payment events over HTTP and gRPC and publishes them to Kafka.
 package main
 
 import (
@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	ddbsdk "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -16,6 +18,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/ingest"
 	"github.com/TheJacobRoberts/casefile/internal/platform/config"
 	"github.com/TheJacobRoberts/casefile/internal/platform/dynamodb"
+	"github.com/TheJacobRoberts/casefile/internal/platform/grpcserver"
 	"github.com/TheJacobRoberts/casefile/internal/platform/httpserver"
 	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
@@ -42,6 +45,7 @@ func run(log *slog.Logger) error {
 
 	brokers := config.List("KAFKA_BROKERS", []string{"localhost:9092"})
 	addr := config.String("HTTP_ADDR", ":8080")
+	grpcAddr := config.String("GRPC_ADDR", ":9090")
 
 	if err := ensureTopic(ctx, log, brokers); err != nil {
 		return err
@@ -65,8 +69,17 @@ func run(log *slog.Logger) error {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 
-	log.Info("ingest listening", "addr", addr, "brokers", brokers, "topic", paymentsTopic)
-	return httpserver.Run(ctx, addr, ingest.NewHandler(prod, store, log, reg))
+	// One Service (and one registration of its metrics) serves both transports.
+	svc := ingest.NewService(prod, store, log, reg)
+	grpcSrv := grpcserver.New(reg)
+	ingest.NewGRPCServer(svc, log).Register(grpcSrv)
+
+	log.Info("ingest listening", "http_addr", addr, "grpc_addr", grpcAddr, "brokers", brokers, "topic", paymentsTopic)
+	// If either server fails, cancel the other so the process exits.
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return httpserver.Run(gctx, addr, ingest.NewHandler(svc, log, reg)) })
+	g.Go(func() error { return grpcserver.Run(gctx, grpcAddr, grpcSrv) })
+	return g.Wait()
 }
 
 // ensureTopic waits for the broker to come up, then creates the topic.

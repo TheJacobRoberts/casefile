@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/ingest"
+	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
@@ -104,7 +106,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(prod.Close)
-	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, store, log, prometheus.NewRegistry()))
+	ingestSrv := httptest.NewServer(newIngestHandler(prod, store, log))
 	t.Cleanup(ingestSrv.Close)
 
 	proc := &scoring.Processor{
@@ -209,7 +211,7 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(prod.Close)
-	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, store, log, prometheus.NewRegistry()))
+	ingestSrv := httptest.NewServer(newIngestHandler(prod, store, log))
 	t.Cleanup(ingestSrv.Close)
 	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)
@@ -272,4 +274,11 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 	if committed != 0 {
 		t.Errorf("committed %d records, want 0: the poison event must not be committed", committed)
 	}
+}
+
+// newIngestHandler builds the ingest HTTP handler over one Service and one
+// metrics registry, as cmd/ingest does.
+func newIngestHandler(pub ingest.Publisher, store idempotency.Store, log *slog.Logger) http.Handler {
+	reg := prometheus.NewRegistry()
+	return ingest.NewHandler(ingest.NewService(pub, store, log, reg), log, reg)
 }

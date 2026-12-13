@@ -5,8 +5,11 @@ managed:
     - file_option: go_package_prefix
       value: github.com/TheJacobRoberts/casefile/gen
 plugins:
-  # Runs the protoc-gen-go pinned in go.tool.mod, so no global install is needed.
+  # Run the plugins pinned in go.tool.mod, so no global install is needed.
   - local: [go, tool, -modfile=go.tool.mod, protoc-gen-go]
+    out: gen
+    opt: paths=source_relative
+  - local: [go, tool, -modfile=go.tool.mod, protoc-gen-go-grpc]
     out: gen
     opt: paths=source_relative
 inputs:
