@@ -3,6 +3,7 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,6 +36,15 @@ func List(key string, def []string) []string {
 func Duration(key string, def time.Duration) time.Duration {
 	if d, err := time.ParseDuration(os.Getenv(key)); err == nil && d > 0 {
 		return d
+	}
+	return def
+}
+
+// Int returns the environment variable key parsed as a positive integer, or
+// def when it is unset, empty, invalid or not positive.
+func Int(key string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(key)); err == nil && n > 0 {
+		return n
 	}
 	return def
 }

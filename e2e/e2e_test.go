@@ -1,0 +1,265 @@
+// Package e2e holds the primary end-to-end test: payments go in through the
+// ingest API and the result is asserted only through the backoffice API.
+package e2e_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/redis/go-redis/v9"
+	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/TheJacobRoberts/casefile/internal/casework"
+	"github.com/TheJacobRoberts/casefile/internal/ingest"
+	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
+	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
+	"github.com/TheJacobRoberts/casefile/internal/scoring"
+)
+
+const topic = "payments.events"
+
+type caseList struct {
+	Cases []casework.Case `json:"cases"`
+}
+
+func getJSON(t *testing.T, url string, v any) int {
+	t.Helper()
+	resp, err := http.Get(url) //nolint:gosec,noctx // test URL
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	if v != nil && resp.StatusCode == http.StatusOK {
+		if err := json.Unmarshal(b, v); err != nil {
+			t.Fatalf("decode %s: %v", b, err)
+		}
+	}
+	return resp.StatusCode
+}
+
+func pay(t *testing.T, ingestURL, account string, amountMinor int) {
+	t.Helper()
+	body := fmt.Sprintf(`{"account_id":%q,"amount_minor":%d,"currency":"USD"}`, account, amountMinor)
+	resp, err := http.Post(ingestURL+"/v1/payments", "application/json", strings.NewReader(body)) //nolint:noctx // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("ingest status = %d, want 202", resp.StatusCode)
+	}
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	brokers := testsupport.Redpanda(t)
+	pool := testsupport.Postgres(t)
+	rdb := redis.NewClient(&redis.Options{Addr: testsupport.Redis(t)})
+	t.Cleanup(func() { _ = rdb.Close() })
+	log := logging.New(io.Discard, "test")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := kafka.EnsureTopic(ctx, brokers, topic, 3); err != nil {
+		t.Fatal(err)
+	}
+
+	prod, err := kafka.NewProducer(brokers, topic, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(prod.Close)
+	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, log, prometheus.NewRegistry()))
+	t.Cleanup(ingestSrv.Close)
+
+	proc := &scoring.Processor{
+		Rule:     scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
+		Velocity: scoring.NewRedisVelocity(rdb),
+		Cases:    scoring.NewPostgresCases(pool),
+		Log:      log,
+	}
+	var handled atomic.Int64
+	handle := func(ctx context.Context, rec *kgo.Record) error {
+		err := proc.Handle(ctx, rec)
+		if err == nil {
+			handled.Add(1)
+		}
+		return err
+	}
+	consumeErr := make(chan error, 1)
+	go func() { consumeErr <- kafka.Consume(ctx, log, brokers, "scorer-e2e", topic, handle) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-consumeErr; err != nil {
+			t.Errorf("consume: %v", err)
+		}
+	})
+
+	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
+	t.Cleanup(backoffice.Close)
+
+	// Below the count threshold, and above the amount ceiling: neither opens a case.
+	for range 2 {
+		pay(t, ingestSrv.URL, "acc-few", 100)
+	}
+	for range 5 {
+		pay(t, ingestSrv.URL, "acc-large", 100000)
+	}
+	// At the threshold.
+	for range 3 {
+		pay(t, ingestSrv.URL, "acc-card", 100)
+	}
+
+	var list caseList
+	eventually(t, "card-testing case in the queue", func() bool {
+		list = caseList{}
+		getJSON(t, backoffice.URL+"/v1/cases", &list)
+		return len(list.Cases) > 0
+	})
+	// Wait until the scorer has handled every payment sent so far, including the
+	// below-threshold accounts', before asserting they have no case.
+	eventually(t, "all 10 payments handled", func() bool {
+		select {
+		case err := <-consumeErr:
+			t.Fatalf("consume returned early: %v", err)
+		default:
+		}
+		return handled.Load() >= 10
+	})
+	getJSON(t, backoffice.URL+"/v1/cases", &list)
+	if len(list.Cases) != 1 {
+		t.Fatalf("queue has %d cases, want only acc-card's: %+v", len(list.Cases), list.Cases)
+	}
+	got := list.Cases[0]
+	if got.AccountID != "acc-card" || got.Rule != scoring.CardTestingRule || got.Score != 60 || got.Status != "open" {
+		t.Errorf("case = %+v, want open card_testing case for acc-card with score 60", got)
+	}
+
+	var byID casework.Case
+	if status := getJSON(t, backoffice.URL+"/v1/cases/"+got.ID, &byID); status != http.StatusOK {
+		t.Fatalf("get case status = %d", status)
+	}
+	if byID.ID != got.ID || byID.AccountID != "acc-card" || byID.Rule != scoring.CardTestingRule {
+		t.Errorf("get by ID = %+v", byID)
+	}
+
+	// A further hit is absorbed into the open case and raises its score.
+	pay(t, ingestSrv.URL, "acc-card", 100)
+	eventually(t, "score to rise on the same case", func() bool {
+		list = caseList{}
+		getJSON(t, backoffice.URL+"/v1/cases?rule=card_testing", &list)
+		return len(list.Cases) == 1 && list.Cases[0].ID == got.ID && list.Cases[0].Score == 65
+	})
+}
+
+// A malformed event is never committed and stalls the consumer: valid events
+// behind it are not scored until the dead-letter path exists.
+func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	brokers := testsupport.Redpanda(t)
+	pool := testsupport.Postgres(t)
+	rdb := redis.NewClient(&redis.Options{Addr: testsupport.Redis(t)})
+	t.Cleanup(func() { _ = rdb.Close() })
+	log := logging.New(io.Discard, "test")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := kafka.EnsureTopic(ctx, brokers, topic, 1); err != nil {
+		t.Fatal(err)
+	}
+	prod, err := kafka.NewProducer(brokers, topic, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(prod.Close)
+	ingestSrv := httptest.NewServer(ingest.NewHandler(prod, log, prometheus.NewRegistry()))
+	t.Cleanup(ingestSrv.Close)
+	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
+	t.Cleanup(backoffice.Close)
+
+	if err := prod.Publish(ctx, []byte("acc-poison"), []byte("\xff\xff not protobuf")); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		pay(t, ingestSrv.URL, "acc-behind", 100)
+	}
+
+	const group = "scorer-poison"
+	proc := &scoring.Processor{
+		Rule:     scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
+		Velocity: scoring.NewRedisVelocity(rdb),
+		Cases:    scoring.NewPostgresCases(pool),
+		Log:      log,
+	}
+	var poisoned atomic.Int64
+	handle := func(ctx context.Context, rec *kgo.Record) error {
+		err := proc.Handle(ctx, rec)
+		if errors.Is(err, scoring.ErrPoison) {
+			poisoned.Add(1)
+		}
+		return err
+	}
+	consumeErr := make(chan error, 1)
+	go func() { consumeErr <- kafka.Consume(ctx, log, brokers, group, topic, handle) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-consumeErr; err != nil {
+			t.Errorf("consume: %v", err)
+		}
+	})
+
+	// Positive signal: the poison record was reached and retried in place.
+	eventually(t, "poison event retried at least twice", func() bool {
+		select {
+		case err := <-consumeErr:
+			t.Fatalf("consume returned early: %v", err)
+		default:
+		}
+		return poisoned.Load() >= 2
+	})
+
+	var list caseList
+	getJSON(t, backoffice.URL+"/v1/cases", &list)
+	if len(list.Cases) != 0 {
+		t.Errorf("cases behind a poison event were scored: %+v", list.Cases)
+	}
+	adm, err := kafka.NewAdmin(brokers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(adm.Close)
+	committed, err := adm.Committed(ctx, group, topic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if committed != 0 {
+		t.Errorf("committed %d records, want 0: the poison event must not be committed", committed)
+	}
+}

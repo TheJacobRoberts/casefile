@@ -1,0 +1,110 @@
+package casework_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/TheJacobRoberts/casefile/internal/casework"
+	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
+	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
+)
+
+func TestBackofficeCaseQueue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	pool := testsupport.Postgres(t)
+	ctx := context.Background()
+	q := sqlc.New(pool)
+	// Seed through the shared queries; the order sets creation age.
+	for _, c := range []struct {
+		account, rule string
+		score         int
+	}{
+		{"acc-old-low", "card_testing", 60},
+		{"acc-high", "card_testing", 90},
+		{"acc-other-rule", "device_sharing", 70},
+		{"acc-new-low", "card_testing", 60},
+	} {
+		if err := q.UpsertAccount(ctx, sqlc.UpsertAccountParams{TenantID: tenant.NorthwindPay, ID: c.account}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.OpenCase(ctx, sqlc.OpenCaseParams{
+			TenantID: tenant.NorthwindPay, AccountID: c.account, Rule: c.rule, Score: int32(c.score), //nolint:gosec // test data
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), logging.New(io.Discard, "test"), prometheus.NewRegistry()))
+	defer srv.Close()
+
+	get := func(path string) (int, []byte) {
+		resp, err := http.Get(srv.URL + path) //nolint:noctx // test
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, b
+	}
+	accounts := func(path string) []string {
+		status, b := get(path)
+		if status != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", path, status, b)
+		}
+		var l struct{ Cases []casework.Case }
+		if err := json.Unmarshal(b, &l); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range l.Cases {
+			out = append(out, c.AccountID)
+		}
+		return out
+	}
+	equal := func(a, b []string) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+
+	tests := []struct {
+		name, path string
+		want       []string
+	}{
+		{"sorted by score then age", "/v1/cases", []string{"acc-high", "acc-other-rule", "acc-old-low", "acc-new-low"}},
+		{"filtered by rule", "/v1/cases?rule=card_testing", []string{"acc-high", "acc-old-low", "acc-new-low"}},
+		{"no closed cases", "/v1/cases?status=closed", nil},
+		{"limit", "/v1/cases?limit=1", []string{"acc-high"}},
+	}
+	for _, tt := range tests {
+		if got := accounts(tt.path); !equal(got, tt.want) {
+			t.Errorf("%s: got %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	if status, _ := get("/v1/cases?status=bogus"); status != http.StatusBadRequest {
+		t.Errorf("bad status filter: %d, want 400", status)
+	}
+	if status, _ := get("/v1/cases/not-a-uuid"); status != http.StatusBadRequest {
+		t.Errorf("bad id: %d, want 400", status)
+	}
+	if status, _ := get("/v1/cases/" + uuid.NewString()); status != http.StatusNotFound {
+		t.Errorf("unknown id: %d, want 404", status)
+	}
+}

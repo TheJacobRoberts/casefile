@@ -4,20 +4,22 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Phase 1 in progress. The walking skeleton is in: an HTTP ingest service (`cmd/ingest`, `internal/ingest`) that validates payment events and publishes them, protobuf-encoded and keyed by account ID, to `payments.events`. Later contexts are not built yet. The build plan lives in `PLAN.local.md`, which is gitignored (`*.local.md`): read it for scope, phases and rationale, but never commit it or copy its personal or career details into tracked files.
+Phase 1 in progress. The walking skeleton is in: an HTTP ingest service (`cmd/ingest`, `internal/ingest`) that validates payment events and publishes them, protobuf-encoded and keyed by account ID, to `payments.events`. It also has the scorer (`cmd/scorer`, `internal/scoring`: consumes `payments.events`, keeps Redis velocity counters, opens card-testing cases in Postgres) and the backoffice (`cmd/backoffice`, `internal/casework`: read-only `GET /v1/cases` and `GET /v1/cases/{id}`, no auth or RBAC yet). Audit and triage are not built yet. The build plan lives in `PLAN.local.md`, which is gitignored (`*.local.md`): read it for scope, phases and rationale, but never commit it or copy its personal or career details into tracked files.
 
 ## Commands
 
-Everything goes through the `Makefile`. Dev tools (buf, golangci-lint, protoc-gen-go) are pinned as `tool` dependencies in a separate `go.tool.mod` and run with `go tool -modfile=go.tool.mod <tool>`, so no global installs are needed and the main module's dependency graph (and the Docker build) stays free of tool dependencies. Add new tools with `go get -modfile=go.tool.mod -tool <pkg>`; `go mod tidy -modfile=go.tool.mod` doesn't work in this layout, so manage tool pins only with `go get`. Keep buf on a release whose protobuf requirement is stable, so `gen/` headers show a stable protoc-gen-go. Only Go and Docker are required.
+Everything goes through the `Makefile`. Dev tools (buf, golangci-lint, protoc-gen-go, sqlc, goose) are pinned as `tool` dependencies in a separate `go.tool.mod` and run with `go tool -modfile=go.tool.mod <tool>`, so no global installs are needed and the main module's dependency graph (and the Docker build) stays free of tool dependencies. Add new tools with `go get -modfile=go.tool.mod -tool <pkg>`; `go mod tidy -modfile=go.tool.mod` doesn't work in this layout, so manage tool pins only with `go get`. Keep buf on a release whose protobuf requirement is stable, so `gen/` headers show a stable protoc-gen-go. Only Go and Docker are required.
 
 - `make verify`: the single check that matters (generate-check + lint + test). Run it before finishing any ticket; CI runs the same target.
-- `make up` / `make down`: start or stop the Compose stack (Redpanda + ingest, HTTP on `localhost:8080`, Kafka on `localhost:9092`).
-- `make generate`: regenerate protobuf code into `gen/` from `api/proto/` with buf. Generated code is committed; edit the `.proto`, never `gen/`.
-- `make generate-check`: buf lint and format check, and fail if `gen/` is stale.
+- `make up` / `make down`: start or stop the Compose stack (Redpanda, Postgres, Redis, ingest on `localhost:8080`, backoffice on `localhost:8081`, scorer; Kafka on `localhost:9092`).
+- `make generate`: regenerate protobuf code into `gen/` from `api/proto/` with buf, and Postgres query code into `internal/platform/db/sqlc/` with sqlc (from `internal/platform/db/migrations` and `queries`). Generated code is committed; edit the `.proto`, migrations or queries, never the output.
+- `make generate-check`: buf lint and format check, and fail if `gen/` or the sqlc output is stale (`sqlc diff`).
 - `make lint`: golangci-lint (config in `.golangci.yml`).
 - `make test`: all Go tests with `-race`, including testcontainers integration tests (needs Docker). `go test -short ./...` skips the integration tests.
 
 A 503 from ingest is ambiguous: the event may still be published, so deduplication needs a stable event identity. Ingest bounds each Kafka publish with `PUBLISH_TIMEOUT` (default 5s) and returns 503 when it fails.
+
+Card-testing thresholds are env config on the scorer, `CARDTEST_MIN_COUNT` (5), `CARDTEST_MAX_AMOUNT_MINOR` (500) and `CARDTEST_WINDOW` (10m), read in `scoring.CardTestingFromEnv`; they are meant to move into the single rules definition later. Send 5 payments of at most 5.00 for one account via ingest and `curl localhost:8081/v1/cases` shows the case.
 
 Try ingest: `curl -XPOST localhost:8080/v1/payments -d '{"account_id":"acc-1","amount_minor":2500,"currency":"USD"}'`. Metrics are at `/metrics`.
 
@@ -32,6 +34,10 @@ Planned stack: Go (one module), gRPC via buf plus HTTP/JSON, Kafka (Redpanda loc
 ## Architecture
 
 Five bounded contexts, each a package under `internal/` with its own binary under `cmd/`: **ingest**, **scoring**, **casework**, **audit**, **triage**. Shared infrastructure (config, logging, metrics, tracing, Kafka, DB) goes in `internal/platform/`. Contexts talk only through Kafka events or gRPC; never import another context's internals.
+
+**Shared Postgres schema.** The `accounts` and `cases` tables are shared infrastructure, not owned by one context. Migrations (goose, embedded, applied at startup under an advisory lock by both the scorer and the backoffice) and the sqlc-generated queries live in `internal/platform/db`. Scoring (the writer) and casework (the reader) each wrap `sqlc.Queries` behind their own small interface (`scoring.CaseOpener`, `casework.Reader`) and import only `internal/platform`, never each other. New tables follow the same pattern; add queries to `internal/platform/db/queries`.
+
+**Scorer delivery.** `kafka.Consume` uses a consumer group with auto-commit off and commits an offset only after the handler succeeds; a failing record is retried in place. Nothing is dropped: an unparseable or invalid event makes `scoring.Processor.Handle` return an error wrapping `scoring.ErrPoison`, so it is retried and never committed. Because records are handled one at a time, a bad event stalls the whole scorer instance, not just its partition, and consumer lag grows. The dead-letter topic arrives in ticket #20. Velocity windows use the `ingested_at` timestamp ingest sets, not the client-supplied `occurred_at`. An open case on the same account and rule absorbs further hits (partial unique index). There is no dedupe by event yet (ticket #6).
 
 Flow: ingest → `payments.events` → scorer (rules + Redis velocity counters) creates cases → outbox-relay publishes `cases.events` → triage-agent writes a recommendation → an analyst in the backoffice approves an action (e.g. freezing an account).
 

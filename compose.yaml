@@ -18,6 +18,30 @@ services:
       timeout: 5s
       retries: 20
 
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: casefile
+      POSTGRES_PASSWORD: casefile
+      POSTGRES_DB: casefile
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U casefile -d casefile"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   ingest:
     build:
       context: .
@@ -30,4 +54,36 @@ services:
       - "8080:8080"
     depends_on:
       redpanda:
+        condition: service_healthy
+
+  scorer:
+    build:
+      context: .
+      args:
+        SERVICE: scorer
+    environment:
+      KAFKA_BROKERS: redpanda:29092
+      DATABASE_URL: postgres://casefile:casefile@postgres:5432/casefile
+      REDIS_ADDR: redis:6379
+      HTTP_ADDR: ":8082"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  backoffice:
+    build:
+      context: .
+      args:
+        SERVICE: backoffice
+    environment:
+      DATABASE_URL: postgres://casefile:casefile@postgres:5432/casefile
+      HTTP_ADDR: ":8081"
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
         condition: service_healthy

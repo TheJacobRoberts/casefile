@@ -29,3 +29,34 @@ func EnsureTopic(ctx context.Context, brokers []string, topic string, partitions
 	}
 	return nil
 }
+
+// Admin inspects consumer groups. It is mainly for tests and tooling.
+type Admin struct{ c *kgo.Client }
+
+// NewAdmin connects an admin client.
+func NewAdmin(brokers []string) (*Admin, error) {
+	c, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+	if err != nil {
+		return nil, fmt.Errorf("create kafka client: %w", err)
+	}
+	return &Admin{c: c}, nil
+}
+
+// Close releases the client.
+func (a *Admin) Close() { a.c.Close() }
+
+// Committed returns how many records of topic the group has committed past the
+// start of each partition (the sum of committed offsets), or 0 if none.
+func (a *Admin) Committed(ctx context.Context, group, topic string) (int64, error) {
+	offs, err := kadm.NewClient(a.c).FetchOffsets(ctx, group)
+	if err != nil {
+		return 0, fmt.Errorf("fetch offsets: %w", err)
+	}
+	var total int64
+	offs.Each(func(o kadm.OffsetResponse) {
+		if o.Topic == topic && o.Err == nil && o.At > 0 {
+			total += o.At
+		}
+	})
+	return total, nil
+}

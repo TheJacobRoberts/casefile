@@ -4,17 +4,18 @@
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
 
-up: ## Start Redpanda and ingest with Docker Compose
+up: ## Start the full stack with Docker Compose
 	docker compose up --build --detach --wait
 
 down: ## Stop the Compose stack and remove its volumes
 	docker compose down --volumes --remove-orphans
 
-generate: ## Regenerate protobuf code with buf
+generate: ## Regenerate protobuf code with buf and query code with sqlc
 	go tool -modfile=go.tool.mod buf format --write
 	go tool -modfile=go.tool.mod buf generate
+	cd internal/platform/db && go tool -modfile=../../../go.tool.mod sqlc generate
 
-generate-check: ## Fail if protobuf code is stale or the proto files are not formatted
+generate-check: ## Fail if protobuf or sqlc code is stale, or the proto files are not formatted
 	bash scripts/generate-check.sh
 
 lint: ## Run golangci-lint
