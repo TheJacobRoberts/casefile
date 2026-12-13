@@ -17,6 +17,11 @@ func Accounts(n int) []string {
 	return ids
 }
 
+// DeviceFor returns the stable device ID an account always pays from, such as
+// seed-dev-acct-0007 for seed-acct-0007. One device per account keeps background
+// traffic far under the device-sharing threshold.
+func DeviceFor(account string) string { return "seed-dev-" + account }
+
 // Background describes steady, benign payment traffic.
 type Background struct {
 	Accounts []string
@@ -26,7 +31,9 @@ type Background struct {
 	Duration time.Duration
 	// MinAmountMinor and MaxAmountMinor bound the amounts. Keep MinAmountMinor
 	// above the card-testing amount ceiling so the traffic never looks like
-	// card testing and opens no cases.
+	// card testing and opens no cases. Each account pays from its one stable
+	// device, and the per-account rate (Rate / len(Accounts)) must stay well
+	// under the velocity-burst floor per short window.
 	MinAmountMinor, MaxAmountMinor int64
 }
 
@@ -50,9 +57,11 @@ func (b Background) Run(ctx context.Context, c *Client) (int, error) {
 			return sent, nil
 		case <-tick.C:
 		}
+		account := b.Accounts[rand.IntN(len(b.Accounts))] //nolint:gosec // synthetic data
 		p := Payment{
-			AccountID:   b.Accounts[rand.IntN(len(b.Accounts))],                              //nolint:gosec // synthetic data
+			AccountID:   account,
 			AmountMinor: b.MinAmountMinor + rand.Int64N(b.MaxAmountMinor-b.MinAmountMinor+1), //nolint:gosec // synthetic data
+			DeviceID:    DeviceFor(account),
 		}
 		if err := c.Send(ctx, p); err != nil {
 			if ctx.Err() != nil {

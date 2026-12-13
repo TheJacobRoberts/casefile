@@ -48,3 +48,12 @@ func Int(key string, def int) int {
 	}
 	return def
 }
+
+// Float returns the environment variable key parsed as a positive number, or
+// def when it is unset, empty, invalid or not positive.
+func Float(key string, def float64) float64 {
+	if f, err := strconv.ParseFloat(os.Getenv(key), 64); err == nil && f > 0 {
+		return f
+	}
+	return def
+}

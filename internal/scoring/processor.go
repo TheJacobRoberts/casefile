@@ -11,16 +11,24 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
+	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 )
 
-// CaseOpener claims a scored source event and, when the rule fired, writes the
-// case, in one transaction. If the account already has an unclosed case for the
-// rule, the hit is absorbed into it. It is idempotent on eventID: a redelivered
-// event changes nothing and reports applied == false, whether or not the rule
-// fired the first time and even if the case has since been closed. score is nil
-// when the rule did not fire.
+// RuleHit is one rule that fired for an event: the rule's name and the case
+// score, 0 to 100.
+type RuleHit struct {
+	Rule  string
+	Score int
+}
+
+// CaseOpener claims a scored source event and, for every rule that fired, writes
+// the case, all in one transaction. If the account already has an unclosed case
+// for a rule, that hit is absorbed into it. It is idempotent on eventID: a
+// redelivered event changes nothing and reports applied == false, whatever the
+// hits were the first time and even if a case has since been closed. hits is
+// empty when no rule fired; the event is claimed regardless.
 type CaseOpener interface {
-	RecordEvent(ctx context.Context, tenantID, accountID, rule, eventID string, ingestedAt time.Time, score *int) (applied bool, err error)
+	RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (applied bool, err error)
 }
 
 // ErrPoison marks an event that can never be scored: it does not parse or it
@@ -29,9 +37,9 @@ type CaseOpener interface {
 // until the dead-letter path exists; it is never dropped.
 var ErrPoison = errors.New("poison payment event")
 
-// Processor scores payment events.
+// Processor scores payment events against every rule.
 type Processor struct {
-	Rule     CardTesting
+	Rules    rules.Set
 	Velocity Velocity
 	Cases    CaseOpener
 	Log      *slog.Logger
@@ -40,6 +48,11 @@ type Processor struct {
 // Handle scores one record from payments.events. A non-nil error means the
 // record was not processed and its offset must not be committed. Unparseable or
 // invalid events return an error wrapping ErrPoison.
+//
+// Every valid event is scored against every rule and claimed exactly once, in
+// one transaction with the case writes of all rules that fired. The Redis
+// updates come first and are idempotent per event, so a redelivery recomputes
+// them harmlessly and then loses the claim, which skips every rule decision.
 func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 	var ev paymentsv1.PaymentEvent
 	if err := proto.Unmarshal(rec.Value, &ev); err != nil {
@@ -48,29 +61,56 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 	if ev.GetEventId() == "" || ev.GetTenantId() == "" || ev.GetAccountId() == "" || ev.GetIngestedAt() == nil {
 		return fmt.Errorf("%w: missing event_id, tenant_id, account_id or ingested_at", ErrPoison)
 	}
-	if !p.Rule.IsSmall(ev.GetAmountMinor()) {
-		return nil
-	}
+	tenantID, accountID, eventID := ev.GetTenantId(), ev.GetAccountId(), ev.GetEventId()
 	// Window on ingested_at, set by ingest; occurred_at is client-supplied and unvalidated.
-	count, err := p.Velocity.Record(ctx, ev.GetTenantId(), ev.GetAccountId(), ev.GetEventId(), ev.GetIngestedAt().AsTime(), p.Rule.Window)
+	// Resolve the event's first-seen time before any Redis write, so a copy
+	// republished with a later ingested_at writes exactly what the first did and
+	// cannot inflate counts for the genuine events after it.
+	at, err := p.Velocity.FirstSeen(ctx, tenantID, eventID, ev.GetIngestedAt().AsTime())
 	if err != nil {
 		return err
 	}
-	score, fires := p.Rule.Score(count)
-	var hit *int
-	if fires {
-		hit = &score
+	var hits []RuleHit
+
+	if ct := p.Rules.CardTesting; ct.Enabled() && ct.IsSmall(ev.GetAmountMinor()) {
+		count, err := p.Velocity.RecordSmall(ctx, tenantID, accountID, eventID, at, ct.Window)
+		if err != nil {
+			return err
+		}
+		if score, fires := ct.Score(count); fires {
+			hits = append(hits, RuleHit{rules.CardTestingName, score})
+		}
 	}
-	applied, err := p.Cases.RecordEvent(ctx, ev.GetTenantId(), ev.GetAccountId(), CardTestingRule, ev.GetEventId(), ev.GetIngestedAt().AsTime(), hit)
+	// A payment without a device_id says nothing about devices and is not counted.
+	if ds := p.Rules.DeviceSharing; ds.Enabled() && ev.GetDeviceId() != "" {
+		distinct, err := p.Velocity.RecordDevice(ctx, tenantID, accountID, ev.GetDeviceId(), at, ds.Window)
+		if err != nil {
+			return err
+		}
+		if score, fires := ds.Score(distinct); fires {
+			hits = append(hits, RuleHit{rules.DeviceSharingName, score})
+		}
+	}
+	if vb := p.Rules.VelocityBurst; vb.Enabled() {
+		short, baseline, err := p.Velocity.RecordAny(ctx, tenantID, accountID, eventID, at, vb.ShortWindow, vb.BaselineWindow)
+		if err != nil {
+			return err
+		}
+		if score, fires := vb.Score(short, baseline); fires {
+			hits = append(hits, RuleHit{rules.VelocityBurstName, score})
+		}
+	}
+
+	applied, err := p.Cases.RecordEvent(ctx, tenantID, accountID, eventID, ev.GetIngestedAt().AsTime(), hits)
 	if err != nil {
 		return fmt.Errorf("record event: %w", err)
 	}
 	if !applied {
-		p.Log.Info("duplicate event skipped", "event_id", ev.GetEventId(), "account_id", ev.GetAccountId())
+		p.Log.Info("duplicate event skipped", "event_id", eventID, "account_id", accountID)
 		return nil
 	}
-	if fires {
-		p.Log.Info("card-testing case hit recorded", "account_id", ev.GetAccountId(), "score", score, "count", count)
+	for _, h := range hits {
+		p.Log.Info("case hit recorded", "rule", h.Rule, "account_id", accountID, "score", h.Score)
 	}
 	return nil
 }

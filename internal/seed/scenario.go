@@ -10,14 +10,15 @@ import (
 	"sort"
 	"time"
 
-	"github.com/TheJacobRoberts/casefile/internal/scoring"
+	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 )
 
 // Env is everything a scenario needs.
 type Env struct {
 	Client *Client
-	// Rule holds the card-testing thresholds the scorer runs with.
-	Rule scoring.CardTesting
+	// Rules holds the thresholds the scorer runs with; scenarios size their
+	// traffic from them, so they must match the scorer's.
+	Rules rules.Set
 	// BackofficeURL, when set, lets a scenario wait for and print the case it
 	// expects. Empty means fire and forget.
 	BackofficeURL string
@@ -32,7 +33,9 @@ type Scenario func(ctx context.Context, env Env) error
 // scenarios is the registry of named scenarios. Add new ones with one entry
 // here; the CLI and the tests look them up by name.
 var scenarios = map[string]Scenario{
-	"card-testing": CardTesting,
+	"card-testing":       CardTesting,
+	"shared-device-ring": SharedDeviceRing,
+	"velocity-burst":     VelocityBurst,
 }
 
 // Names returns the registered scenario names, sorted.
@@ -56,7 +59,7 @@ func Lookup(name string) (Scenario, bool) {
 // for the resulting card_testing case. The account ID is unique per run, so a
 // repeat run opens a new case instead of being absorbed by an open one.
 func CardTesting(ctx context.Context, env Env) error {
-	r := env.Rule
+	r := env.Rules.CardTesting
 	if r.MinCount <= 0 || r.MaxAmountMinor <= 0 || r.Window <= 0 {
 		return fmt.Errorf("card-testing thresholds must be positive, got %+v", r)
 	}
@@ -75,11 +78,77 @@ func CardTesting(ctx context.Context, env Env) error {
 	if env.BackofficeURL == "" {
 		return nil
 	}
-	c, err := waitForCase(ctx, env, account, scoring.CardTestingRule)
+	c, err := waitForCase(ctx, env, account, rules.CardTestingName)
 	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(env.Out, "card-testing: case %s is %s for %s with score %d\n", c.ID, c.Status, c.AccountID, c.Score)
+	return nil
+}
+
+// bigAmount is a payment amount above the card-testing ceiling, so scenarios
+// aimed at other rules do not also look like card testing.
+func bigAmount(env Env) int64 { return max(1000, env.Rules.CardTesting.MaxAmountMinor+1) }
+
+// SharedDeviceRing uses one fresh account from one more distinct device than the
+// device-sharing rule allows inside its window, then waits for the
+// device_sharing case. Amounts are large so only that rule fires.
+func SharedDeviceRing(ctx context.Context, env Env) error {
+	r := env.Rules.DeviceSharing
+	if !r.Enabled() {
+		return fmt.Errorf("device-sharing thresholds must be positive, got %+v", r)
+	}
+	account := "seed-devring-" + env.Client.RunID
+	n := r.MaxDevices + 1
+	_, _ = fmt.Fprintf(env.Out, "shared-device-ring: using %s from %d distinct devices\n", account, n)
+	start := time.Now()
+	for i := range n {
+		p := Payment{AccountID: account, AmountMinor: bigAmount(env), DeviceID: fmt.Sprintf("seed-ring-%s-%d", env.Client.RunID, i+1)}
+		if err := env.Client.Send(ctx, p); err != nil {
+			return err
+		}
+	}
+	if elapsed := time.Since(start); elapsed >= r.Window {
+		return fmt.Errorf("sending took %s, longer than the %s window, so the threshold was not crossed inside it", elapsed, r.Window)
+	}
+	return confirmCase(ctx, env, "shared-device-ring", account, rules.DeviceSharingName)
+}
+
+// VelocityBurst sends a fresh account's first payments in a rush: the rule's
+// minimum count inside its short window. A fresh account has no earlier
+// history, so its normal rate is zero and the count floor is what it crosses.
+// Payments are large and from one stable device, so only the velocity-burst
+// rule fires.
+func VelocityBurst(ctx context.Context, env Env) error {
+	r := env.Rules.VelocityBurst
+	if !r.Enabled() {
+		return fmt.Errorf("velocity-burst thresholds must be valid, got %+v", r)
+	}
+	account := "seed-burst-" + env.Client.RunID
+	_, _ = fmt.Fprintf(env.Out, "velocity-burst: sending %d payments from %s\n", r.MinCount, account)
+	start := time.Now()
+	for range r.MinCount {
+		if err := env.Client.Send(ctx, Payment{AccountID: account, AmountMinor: bigAmount(env), DeviceID: DeviceFor(account)}); err != nil {
+			return err
+		}
+	}
+	if elapsed := time.Since(start); elapsed >= r.ShortWindow {
+		return fmt.Errorf("sending took %s, longer than the %s short window, so the burst was not fast enough", elapsed, r.ShortWindow)
+	}
+	return confirmCase(ctx, env, "velocity-burst", account, rules.VelocityBurstName)
+}
+
+// confirmCase waits for the scenario's case, when a backoffice URL is set, and
+// prints it.
+func confirmCase(ctx context.Context, env Env, scenario, account, rule string) error {
+	if env.BackofficeURL == "" {
+		return nil
+	}
+	c, err := waitForCase(ctx, env, account, rule)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(env.Out, "%s: case %s (%s) is %s for %s with score %d\n", scenario, c.ID, c.Rule, c.Status, c.AccountID, c.Score)
 	return nil
 }
 
@@ -100,7 +169,9 @@ func waitForCase(ctx context.Context, env Env, account, rule string) (caseView, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	q := url.Values{"rule": {rule}, "status": {"open"}}
+	// limit=500 is the API maximum: with the default page of 100, the new case
+	// could sort past the end once many cases are open.
+	q := url.Values{"rule": {rule}, "status": {"open"}, "limit": {"500"}}
 	for {
 		cases, err := listCases(ctx, env.BackofficeURL, q)
 		if err == nil {

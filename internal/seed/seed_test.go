@@ -2,12 +2,18 @@ package seed
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 )
 
 func TestRegistry(t *testing.T) {
@@ -62,5 +68,91 @@ func TestSendDoesNotRetryClientErrors(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Errorf("calls = %d, want 1", calls.Load())
+	}
+}
+
+func TestRegistryHasEveryScenario(t *testing.T) {
+	for _, n := range []string{"card-testing", "shared-device-ring", "velocity-burst"} {
+		if _, ok := Lookup(n); !ok {
+			t.Errorf("scenario %q is not registered (have %v)", n, Names())
+		}
+	}
+}
+
+func TestDeviceForIsStablePerAccount(t *testing.T) {
+	a, again, b := DeviceFor("seed-acct-0001"), DeviceFor("seed-acct-0001"), DeviceFor("seed-acct-0002")
+	if a != again || a == b {
+		t.Error("DeviceFor is not a stable one-to-one mapping")
+	}
+}
+
+// waitForCase must ask for the largest page, so the case is found even when
+// more cases than the default page are open.
+func TestWaitForCaseAsksForTheLargestPage(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		_, _ = w.Write([]byte(`{"cases":[{"id":"c1","account_id":"acc","rule":"velocity_burst","score":60,"status":"open"}]}`))
+	}))
+	defer srv.Close()
+	c, err := waitForCase(context.Background(), Env{BackofficeURL: srv.URL, WaitTimeout: 5 * time.Second}, "acc", "velocity_burst")
+	if err != nil || c.ID != "c1" {
+		t.Fatalf("waitForCase = %+v, %v", c, err)
+	}
+	if got.Get("limit") != "500" || got.Get("rule") != "velocity_burst" || got.Get("status") != "open" {
+		t.Errorf("query = %v, want limit=500 rule=velocity_burst status=open", got)
+	}
+}
+
+// A scenario sends exactly what the thresholds need and fails on bad ones.
+func TestScenariosSendWhatTheRulesNeed(t *testing.T) {
+	var mu sync.Mutex
+	var sent []Payment
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p Payment
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		mu.Lock()
+		sent = append(sent, p)
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	rs := rules.Set{
+		CardTesting:   rules.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
+		DeviceSharing: rules.DeviceSharing{MaxDevices: 2, Window: time.Minute},
+		VelocityBurst: rules.VelocityBurst{ShortWindow: time.Minute, BaselineWindow: 10 * time.Minute, Factor: 5, MinCount: 7},
+	}
+	env := Env{Client: NewClient(srv.URL, "u"), Rules: rs, Out: io.Discard}
+
+	if err := SharedDeviceRing(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	devices := map[string]bool{}
+	for _, p := range sent {
+		devices[p.DeviceID] = true
+		if p.AmountMinor <= rs.CardTesting.MaxAmountMinor || p.AccountID != "seed-devring-u" {
+			t.Errorf("payment %+v should be a large payment from the ring account", p)
+		}
+	}
+	if len(sent) != 3 || len(devices) != 3 {
+		t.Errorf("ring sent %d payments over %d devices, want 3 over 3", len(sent), len(devices))
+	}
+
+	sent = nil
+	if err := VelocityBurst(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 7 {
+		t.Errorf("burst sent %d payments, want 7", len(sent))
+	}
+	for _, p := range sent {
+		if p.AmountMinor <= rs.CardTesting.MaxAmountMinor || p.DeviceID != DeviceFor("seed-burst-u") {
+			t.Errorf("payment %+v should be large and from the account's one device", p)
+		}
+	}
+
+	env.Rules.VelocityBurst = rules.VelocityBurst{}
+	if err := VelocityBurst(context.Background(), env); err == nil {
+		t.Error("invalid thresholds accepted")
 	}
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
 	"github.com/TheJacobRoberts/casefile/internal/scoring"
 )
@@ -152,7 +153,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 	t.Cleanup(ingestSrv.Close)
 
 	proc := &scoring.Processor{
-		Rule:     scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
+		Rules:    rules.Set{CardTesting: rules.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute}},
 		Velocity: scoring.NewRedisVelocity(rdb),
 		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,
@@ -199,7 +200,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 		t.Fatalf("queue has %d cases, want only acc-card's: %+v", len(list.Cases), list.Cases)
 	}
 	got := list.Cases[0]
-	if got.AccountID != "acc-card" || got.Rule != scoring.CardTestingRule || got.Score != 60 || got.Status != "open" {
+	if got.AccountID != "acc-card" || got.Rule != rules.CardTestingName || got.Score != 60 || got.Status != "open" {
 		t.Errorf("case = %+v, want open card_testing case for acc-card with score 60", got)
 	}
 
@@ -207,7 +208,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 	if status := getJSON(t, backoffice.URL+"/v1/cases/"+got.ID, &byID); status != http.StatusOK {
 		t.Fatalf("get case status = %d", status)
 	}
-	if byID.ID != got.ID || byID.AccountID != "acc-card" || byID.Rule != scoring.CardTestingRule {
+	if byID.ID != got.ID || byID.AccountID != "acc-card" || byID.Rule != rules.CardTestingName {
 		t.Errorf("get by ID = %+v", byID)
 	}
 
@@ -256,7 +257,7 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 
 	const group = "scorer-poison"
 	proc := &scoring.Processor{
-		Rule:     scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
+		Rules:    rules.Set{CardTesting: rules.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute}},
 		Velocity: scoring.NewRedisVelocity(rdb),
 		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,

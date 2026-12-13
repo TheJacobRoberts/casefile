@@ -17,6 +17,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
 	"github.com/TheJacobRoberts/casefile/internal/scoring"
 	"github.com/TheJacobRoberts/casefile/internal/seed"
@@ -47,9 +48,14 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 	ingestSrv := httptest.NewServer(newIngestHandler(prod, testsupport.IdempotencyStore(t, time.Hour), log))
 	t.Cleanup(ingestSrv.Close)
 
-	rule := scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute}
+	rule := rules.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute}
+	ruleSet := rules.Set{
+		CardTesting:   rule,
+		DeviceSharing: rules.DeviceSharing{MaxDevices: 2, Window: time.Minute},
+		VelocityBurst: rules.VelocityBurst{ShortWindow: time.Minute, BaselineWindow: 10 * time.Minute, Factor: 5, MinCount: 30},
+	}
 	proc := &scoring.Processor{
-		Rule:     rule,
+		Rules:    ruleSet,
 		Velocity: scoring.NewRedisVelocity(rdb),
 		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,
@@ -69,7 +75,7 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 
 	// Background traffic: all accepted, amounts above the card-testing ceiling.
 	bg := seed.Background{
-		Accounts: seed.Accounts(3), Rate: 50, Duration: time.Second,
+		Accounts: seed.Accounts(3), Rate: 20, Duration: time.Second,
 		MinAmountMinor: rule.MaxAmountMinor + 1, MaxAmountMinor: rule.MaxAmountMinor + 5000,
 	}
 	sent, err := bg.Run(ctx, client)
@@ -95,7 +101,7 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 		t.Fatal("card-testing scenario is not registered")
 	}
 	var out bytes.Buffer
-	env := seed.Env{Client: client, Rule: rule, BackofficeURL: backoffice.URL, WaitTimeout: 60 * time.Second, Out: &out}
+	env := seed.Env{Client: client, Rules: ruleSet, BackofficeURL: backoffice.URL, WaitTimeout: 60 * time.Second, Out: &out}
 	if err := sc(ctx, env); err != nil {
 		t.Fatalf("scenario: %v\n%s", err, out.String())
 	}
@@ -104,10 +110,39 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 		t.Fatalf("cases = %+v, want exactly the card-testing case", list.Cases)
 	}
 	got := list.Cases[0]
-	if got.AccountID != "seed-cardtest-test" || got.Rule != scoring.CardTestingRule || got.Status != "open" || got.Score != 60 {
+	if got.AccountID != "seed-cardtest-test" || got.Rule != rules.CardTestingName || got.Status != "open" || got.Score != 60 {
 		t.Errorf("case = %+v, want open card_testing case for seed-cardtest-test with score 60", got)
 	}
 	if !strings.Contains(out.String(), got.ID) {
 		t.Errorf("scenario output does not mention case %s: %q", got.ID, out.String())
+	}
+
+	// The other two scenarios each open exactly their own case.
+	for _, tc := range []struct{ scenario, account, rule string }{
+		{"shared-device-ring", "seed-devring-test", rules.DeviceSharingName},
+		{"velocity-burst", "seed-burst-test", rules.VelocityBurstName},
+	} {
+		sc, ok := seed.Lookup(tc.scenario)
+		if !ok {
+			t.Fatalf("%s scenario is not registered", tc.scenario)
+		}
+		out.Reset()
+		if err := sc(ctx, env); err != nil {
+			t.Fatalf("scenario %s: %v\n%s", tc.scenario, err, out.String())
+		}
+		var found []casework.Case
+		getJSON(t, backoffice.URL+"/v1/cases?status=", &list)
+		for _, c := range list.Cases {
+			if c.AccountID == tc.account {
+				found = append(found, c)
+			}
+		}
+		if len(found) != 1 || found[0].Rule != tc.rule || found[0].Status != "open" || !strings.Contains(out.String(), found[0].ID) {
+			t.Errorf("%s: cases for %s = %+v (output %q), want one open %s case", tc.scenario, tc.account, found, out.String(), tc.rule)
+		}
+	}
+	getJSON(t, backoffice.URL+"/v1/cases?status=", &list)
+	if len(list.Cases) != 3 {
+		t.Errorf("total cases = %d, want 3 (one per scenario): %+v", len(list.Cases), list.Cases)
 	}
 }

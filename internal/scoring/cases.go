@@ -31,11 +31,11 @@ func interval(d time.Duration) pgtype.Interval {
 	return pgtype.Interval{Microseconds: d.Microseconds(), Valid: true}
 }
 
-// RecordEvent implements CaseOpener. The processed-event claim and, when score
-// is non-nil, the account row and the case are written in one transaction, so a
-// crash leaves all or none of them and a redelivered event is a no-op, even
-// after the case closed.
-func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, rule, eventID string, ingestedAt time.Time, score *int) (bool, error) {
+// RecordEvent implements CaseOpener. The processed-event claim and, when any
+// rule fired, the account row and one case write per hit are in one
+// transaction, so a crash leaves all or none of them and a redelivered event is
+// a no-op for every rule, even after a case closed.
+func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (bool, error) {
 	tx, err := c.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return false, fmt.Errorf("begin: %w", err)
@@ -49,14 +49,16 @@ func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, ru
 	} else if err != nil {
 		return false, fmt.Errorf("record processed event: %w", err)
 	}
-	if score != nil {
+	if len(hits) > 0 {
 		if err := q.UpsertAccount(ctx, sqlc.UpsertAccountParams{TenantID: tenantID, ID: accountID}); err != nil {
 			return false, fmt.Errorf("upsert account: %w", err)
 		}
-		if _, err := q.OpenCase(ctx, sqlc.OpenCaseParams{
-			TenantID: tenantID, AccountID: accountID, Rule: rule, Score: int32(*score), //nolint:gosec // score is 0..100
-		}); err != nil {
-			return false, fmt.Errorf("open case: %w", err)
+		for _, h := range hits {
+			if _, err := q.OpenCase(ctx, sqlc.OpenCaseParams{
+				TenantID: tenantID, AccountID: accountID, Rule: h.Rule, Score: int32(h.Score), //nolint:gosec // score is 0..100
+			}); err != nil {
+				return false, fmt.Errorf("open %s case: %w", h.Rule, err)
+			}
 		}
 	}
 	return true, tx.Commit(ctx)

@@ -23,6 +23,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
 	"github.com/TheJacobRoberts/casefile/internal/scoring"
@@ -38,7 +39,7 @@ type deliveryEnv struct {
 	q          *sqlc.Queries
 }
 
-var rule = scoring.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute}
+var rule = rules.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute}
 
 func newDeliveryEnv(t *testing.T) (*deliveryEnv, func(topic string) *kafka.Producer, *scoring.Processor) {
 	t.Helper()
@@ -53,7 +54,7 @@ func newDeliveryEnv(t *testing.T) (*deliveryEnv, func(topic string) *kafka.Produ
 	t.Cleanup(func() { _ = rdb.Close() })
 	log := logging.New(io.Discard, "test")
 	proc := &scoring.Processor{
-		Rule:     rule,
+		Rules:    rules.Set{CardTesting: rule},
 		Velocity: scoring.NewRedisVelocity(rdb),
 		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,
@@ -306,4 +307,92 @@ func TestRedeliveryAndRepeatedHitsThroughBackoffice(t *testing.T) {
 			t.Fatalf("cases = %+v, want the single closed case and no duplicate", cs)
 		}
 	})
+}
+
+// With every rule on, one event can open several cases. Redelivering any of its
+// copies, even after the cases closed, must not reopen or touch a case for any
+// rule.
+func TestRedeliveryTouchesNoCaseForAnyRule(t *testing.T) {
+	env, producer, proc := newDeliveryEnv(t)
+	log := logging.New(io.Discard, "test")
+	proc.Rules = rules.Set{
+		CardTesting:   rules.CardTesting{MinCount: 3, MaxAmountMinor: 500, Window: time.Minute},
+		DeviceSharing: rules.DeviceSharing{MaxDevices: 2, Window: time.Minute},
+		VelocityBurst: rules.VelocityBurst{ShortWindow: time.Minute, BaselineWindow: 10 * time.Minute, Factor: 5, MinCount: 4},
+	}
+	const topic = "payments.allrules"
+	prod := producer(topic)
+	cnt := &counting{proc: proc, seen: map[string]int{}}
+	cons := startConsumer(t, env.ctx, log, env.brokers, "g-allrules", topic, cnt.handle)
+	now := time.Now()
+	send := func(id, device string, at time.Time) {
+		t.Helper()
+		b, err := proto.Marshal(&paymentsv1.PaymentEvent{
+			EventId: id, TenantId: tenant.NorthwindPay, AccountId: "acc-m", DeviceId: device, AmountMinor: 100, Currency: "USD",
+			OccurredAt: timestamppb.New(at), IngestedAt: timestamppb.New(at),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := prod.Publish(env.ctx, []byte("acc-m"), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Three small payments from three devices and a fourth: all three rules fire.
+	send("m-0", "d0", now)
+	send("m-1", "d1", now)
+	send("m-2", "d2", now)
+	send("m-3", "d2", now)
+	byRule := func() map[string]casework.Case {
+		m := map[string]casework.Case{}
+		for _, c := range env.cases(t, "acc-m") {
+			m[c.Rule] = c
+		}
+		return m
+	}
+	eventually(t, "a case for each rule", func() bool { cons.check(t); return len(byRule()) == 3 })
+	// Wait for the four events to be fully handled before taking the baseline.
+	eventually(t, "initial events handled", func() bool { cons.check(t); return cnt.total() == 4 })
+	before := byRule()
+	for _, r := range rules.Names {
+		if _, ok := before[r]; !ok {
+			t.Fatalf("no %s case: %+v", r, before)
+		}
+	}
+
+	same := func(label string) {
+		t.Helper()
+		after := byRule()
+		if len(env.cases(t, "acc-m")) != 3 {
+			t.Fatalf("%s: %d cases, want 3", label, len(env.cases(t, "acc-m")))
+		}
+		for r, b := range before {
+			a := after[r]
+			if a.ID != b.ID || a.Score != b.Score || a.Status != b.Status || !a.UpdatedAt.Equal(b.UpdatedAt) {
+				t.Fatalf("%s: %s case changed: %+v -> %+v", label, r, b, a)
+			}
+		}
+	}
+	// Redeliver the event whose arrival fired the rules, and the earlier ones,
+	// with later ingested_at values.
+	for i, id := range []string{"m-3", "m-3", "m-2", "m-0", "m-1"} {
+		send(id, map[string]string{"m-0": "d0", "m-1": "d1", "m-2": "d2", "m-3": "d2"}[id], now.Add(time.Duration(i+1)*time.Second))
+	}
+	eventually(t, "redeliveries handled", func() bool { cons.check(t); return cnt.total() == 9 })
+	same("open cases")
+
+	// Close every case; further copies must not reopen any.
+	for _, c := range before {
+		env.closeCase(t, c.ID)
+	}
+	for _, c := range env.cases(t, "acc-m") {
+		if c.Status != "closed" {
+			t.Fatalf("case %s not closed", c.ID)
+		}
+	}
+	before = byRule()
+	send("m-3", "d2", now.Add(10*time.Second))
+	send("m-1", "d1", now.Add(11*time.Second))
+	eventually(t, "post-close redeliveries handled", func() bool { cons.check(t); return cnt.total() == 11 })
+	same("closed cases")
 }

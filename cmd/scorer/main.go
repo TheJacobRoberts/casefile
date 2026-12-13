@@ -20,6 +20,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/httpserver"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 	"github.com/TheJacobRoberts/casefile/internal/scoring"
 )
 
@@ -44,7 +45,17 @@ func run(log *slog.Logger) error {
 
 	brokers := config.List("KAFKA_BROKERS", []string{"localhost:9092"})
 	addr := config.String("HTTP_ADDR", ":8082")
-	rule := scoring.CardTestingFromEnv()
+	ruleSet := rules.FromEnv()
+
+	for name, ok := range map[string]bool{
+		rules.CardTestingName:   ruleSet.CardTesting.Enabled(),
+		rules.DeviceSharingName: ruleSet.DeviceSharing.Enabled(),
+		rules.VelocityBurstName: ruleSet.VelocityBurst.Enabled(),
+	} {
+		if !ok {
+			log.Warn("rule is DISABLED: its thresholds are unusable (check the env, e.g. the short window must be shorter than the baseline window)", "rule", name, "rules", ruleSet)
+		}
+	}
 
 	pool, err := db.Connect(ctx, config.String("DATABASE_URL", "postgres://casefile:casefile@localhost:5432/casefile"))
 	if err != nil {
@@ -63,12 +74,13 @@ func run(log *slog.Logger) error {
 	}
 
 	// Dedupe records live as long as ingest's idempotency keys.
-	cases := scoring.NewPostgresCases(pool, config.Duration("IDEMPOTENCY_TTL", 24*time.Hour))
+	idempotencyTTL := config.Duration("IDEMPOTENCY_TTL", 24*time.Hour)
+	cases := scoring.NewPostgresCases(pool, idempotencyTTL)
 	go pruneProcessedEvents(ctx, log, cases)
 
 	proc := &scoring.Processor{
-		Rule:     rule,
-		Velocity: scoring.NewRedisVelocity(rdb),
+		Rules:    ruleSet,
+		Velocity: scoring.NewRedisVelocity(rdb).WithFirstSeenTTL(idempotencyTTL),
 		Cases:    cases,
 		Log:      log,
 	}
@@ -82,7 +94,7 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 2)
 	go func() { errc <- httpserver.Run(ctx, addr, mux) }()
 	go func() {
-		log.Info("scorer consuming", "topic", paymentsTopic, "group", consumerGroup, "rule", rule)
+		log.Info("scorer consuming", "topic", paymentsTopic, "group", consumerGroup, "rules", ruleSet)
 		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proc.Handle)
 	}()
 	err = <-errc

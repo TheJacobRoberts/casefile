@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down seed-card-testing seed-background generate generate-check lint test verify
+.PHONY: help up down seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -12,6 +12,12 @@ down: ## Stop the Compose stack and remove its volumes
 
 seed-card-testing: ## Replay the card-testing scenario against the Compose stack (make up first)
 	go run ./cmd/seed -scenario card-testing
+
+seed-shared-device-ring: ## Replay the shared-device-ring scenario against the Compose stack (make up first)
+	go run ./cmd/seed -scenario shared-device-ring
+
+seed-velocity-burst: ## Replay the velocity-burst scenario against the Compose stack (make up first)
+	go run ./cmd/seed -scenario velocity-burst
 
 seed-background: ## Send 30s of synthetic background traffic to the Compose stack (make up first)
 	go run ./cmd/seed -duration 30s
