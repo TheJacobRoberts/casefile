@@ -21,6 +21,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
+	"github.com/TheJacobRoberts/casefile/internal/scoring"
 )
 
 func do(t *testing.T, method, u string, as devusers.User, body string) (int, []byte) {
@@ -67,7 +68,15 @@ func TestAuditQueryFiltersOverRealActions(t *testing.T) {
 		}
 		return c.ID.String()
 	}
-	caseA, caseB := open("acc-audit-A"), open("acc-audit-B")
+	// Case A is opened by the scorer's own write path, so its system audit entry
+	// sits next to the human ones; case B is opened directly and has none.
+	caseB := open("acc-audit-B")
+	_, hits, err := scoring.NewPostgresCases(pool, 24*time.Hour).RecordEvent(ctx, tenant.NorthwindPay, "acc-audit-A", "evt-audit-A", time.Now(),
+		[]scoring.RuleHit{{Rule: "card_testing", Score: 60}})
+	if err != nil || len(hits) != 1 || !hits[0].Opened {
+		t.Fatalf("scorer open: %+v, %v", hits, err)
+	}
+	caseA := hits[0].CaseID
 	must := func(want int, method, path string, as devusers.User, body string) []byte {
 		t.Helper()
 		status, b := do(t, method, srv.URL+path, as, body)
@@ -116,7 +125,7 @@ func TestAuditQueryFiltersOverRealActions(t *testing.T) {
 		}
 	}
 	lead := devusers.Lead
-	caseAActions := []string{"case.assigned", "case.commented", "action.requested", "permission.denied", "action.approved", "action.executed", "case.closed"}
+	caseAActions := []string{"case.opened", "case.assigned", "case.commented", "action.requested", "permission.denied", "action.approved", "action.executed", "case.closed"}
 
 	// By case: everything about case A, including the action steps whose target
 	// is the action, in time order.
@@ -129,12 +138,20 @@ func TestAuditQueryFiltersOverRealActions(t *testing.T) {
 		}
 	}
 	// Fields: actor kind, target, before and after.
-	closed := byCase.Entries[6]
+	opened := byCase.Entries[0]
+	if opened.ActorKind != "system" || opened.Actor != "scorer" || opened.Target != "case:"+caseA ||
+		!strings.Contains(string(opened.After), `"card_testing"`) || !strings.Contains(string(opened.After), `"evt-audit-A"`) {
+		t.Errorf("scorer entry = %+v", opened)
+	}
+	if got := query(lead, url.Values{"actor": {"scorer"}}); !slices.Equal(actions(got), []string{"case.opened"}) {
+		t.Errorf("actor scorer: %v", actions(got))
+	}
+	closed := byCase.Entries[7]
 	if closed.ActorKind != "human" || closed.Actor != "lead-1" || closed.Target != "case:"+caseA ||
 		!strings.Contains(string(closed.Before), `"open"`) || !strings.Contains(string(closed.After), `"fraud"`) || closed.At.IsZero() {
 		t.Errorf("close entry = %+v", closed)
 	}
-	if exec := byCase.Entries[5]; exec.Target != "action:"+act.ID {
+	if exec := byCase.Entries[6]; exec.Target != "action:"+act.ID {
 		t.Errorf("executed target = %s, want action:%s", exec.Target, act.ID)
 	}
 
@@ -148,12 +165,12 @@ func TestAuditQueryFiltersOverRealActions(t *testing.T) {
 	expect("lead-1", query(lead, url.Values{"actor": {"lead-1"}}), "action.approved", "action.executed", "case.closed")
 
 	// By time range: from is inclusive, to is exclusive.
-	denied := byCase.Entries[3].At
+	denied := byCase.Entries[4].At
 	expect("from denial", query(lead, url.Values{"case_id": {caseA}, "from": {denied.Format(time.RFC3339Nano)}}),
 		"permission.denied", "action.approved", "action.executed", "case.closed")
 	expect("before denial", query(lead, url.Values{"case_id": {caseA}, "to": {denied.Format(time.RFC3339Nano)}}),
-		"case.assigned", "case.commented", "action.requested")
-	expect("window", query(lead, url.Values{"account_id": {"acc-audit-A"}, "from": {byCase.Entries[1].At.Format(time.RFC3339Nano)}, "to": {byCase.Entries[3].At.Format(time.RFC3339Nano)}}),
+		"case.opened", "case.assigned", "case.commented", "action.requested")
+	expect("window", query(lead, url.Values{"account_id": {"acc-audit-A"}, "from": {byCase.Entries[2].At.Format(time.RFC3339Nano)}, "to": {byCase.Entries[4].At.Format(time.RFC3339Nano)}}),
 		"case.commented", "action.requested")
 
 	// Combinations.

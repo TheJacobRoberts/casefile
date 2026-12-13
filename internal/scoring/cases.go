@@ -13,6 +13,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	casesv1 "github.com/TheJacobRoberts/casefile/gen/northwind/cases/v1"
+	"github.com/TheJacobRoberts/casefile/internal/platform/audit"
+	"github.com/TheJacobRoberts/casefile/internal/platform/authz"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/outbox"
@@ -80,6 +82,9 @@ func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, ev
 				map[string]any{"rule": h.Rule, "score": h.Score, "event_id": eventID}); err != nil {
 				return false, nil, err
 			}
+			if err := audit.Write(ctx, tx, scorerAudit(cs, h, eventID)); err != nil {
+				return false, nil, err
+			}
 			if !cs.Opened {
 				continue // absorbed: the case already announced itself
 			}
@@ -98,6 +103,21 @@ func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, ev
 		return false, nil, fmt.Errorf("commit: %w", err)
 	}
 	return true, results, nil
+}
+
+// scorerAudit builds the audit entry for a hit: case.opened or
+// case.hit_absorbed, by the scorer as a system actor, about the case and its
+// account. before is omitted because OpenCase does not return the previous
+// score; after carries the hit's score and the case's resulting score.
+func scorerAudit(cs sqlc.OpenCaseRow, h RuleHit, eventID string) audit.Entry {
+	action := audit.ActionCaseHitAbsorbed
+	if cs.Opened {
+		action = audit.ActionCaseOpened
+	}
+	return audit.Entry{
+		Actor: timeline.SystemActor, ActorKind: authz.KindSystem, Action: action, Target: audit.CaseTarget(cs.ID.String()),
+		After: map[string]any{"rule": h.Rule, "score": h.Score, "case_score": cs.Score, "event_id": eventID},
+	}.ForCase(cs.ID, cs.AccountID)
 }
 
 // caseCreatedMessage builds the outbox row announcing a newly opened case on

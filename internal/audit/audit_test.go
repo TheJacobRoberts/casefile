@@ -163,3 +163,16 @@ func TestQueryValidationAndLimits(t *testing.T) {
 		t.Errorf("analyst-1 denials = %s", b)
 	}
 }
+
+// A non-positive limit must not panic the store; it falls back to the default.
+func TestStoreQueryClampsNonPositiveLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	store := audit.NewStore(testsupport.Postgres(t))
+	for _, limit := range []int{0, -1, 100000} {
+		if _, err := store.Query(context.Background(), audit.Filter{}, "", limit); err != nil {
+			t.Errorf("limit %d: %v", limit, err)
+		}
+	}
+}

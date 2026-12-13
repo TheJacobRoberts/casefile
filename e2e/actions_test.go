@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/proto"
 
@@ -78,7 +79,9 @@ func TestExecutedFreezeReachesActionsEventsOnce(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	q := sqlc.New(pool)
-	const account = "acc-actions-e2e"
+	// Unique per run: actions.events is shared and read from the start, so a
+	// fixed key would match an earlier run's event under -count=2.
+	account := "acc-actions-e2e-" + uuid.NewString()
 	if err := q.UpsertAccount(ctx, sqlc.UpsertAccountParams{TenantID: tenant.NorthwindPay, ID: account}); err != nil {
 		t.Fatal(err)
 	}

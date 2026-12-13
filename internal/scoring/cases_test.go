@@ -304,3 +304,79 @@ func TestRecordEventWritesTimeline(t *testing.T) {
 		t.Errorf("new case timeline: %s", got)
 	}
 }
+
+// The scorer audits as a system actor in its claim transaction: case.opened for
+// an opening hit, case.hit_absorbed for an absorbed one, nothing for a duplicate
+// claim, and nothing at all when the transaction rolls back.
+func TestRecordEventWritesAuditEntries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	ctx := context.Background()
+	pool := testsupport.Postgres(t)
+	cases := scoring.NewPostgresCases(pool, 24*time.Hour)
+	const tn, acc, rule = tenant.NorthwindPay, "acc-audit", rules.CardTestingName
+	t0 := time.Now()
+	type row struct {
+		Actor, Kind, Action, Target, Account, After string
+		CaseID                                      string
+	}
+	rows := func() []row {
+		t.Helper()
+		rs, err := pool.Query(ctx, `SELECT actor, actor_kind, action, target, coalesce(account_id, ''), coalesce(case_id::text, ''), coalesce(after::text, '') FROM audit_log ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rs.Close()
+		var out []row
+		for rs.Next() {
+			var r row
+			if err := rs.Scan(&r.Actor, &r.Kind, &r.Action, &r.Target, &r.Account, &r.CaseID, &r.After); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+	hit := func(event string, score int) []scoring.HitResult {
+		t.Helper()
+		_, res, err := cases.RecordEvent(ctx, tn, acc, event, t0, []scoring.RuleHit{{Rule: rule, Score: score}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	first := hit("a1", 60)[0]
+	got := rows()
+	if len(got) != 1 {
+		t.Fatalf("after open: %+v", got)
+	}
+	r := got[0]
+	if r.Actor != "scorer" || r.Kind != "system" || r.Action != "case.opened" || r.Target != "case:"+first.CaseID ||
+		r.CaseID != first.CaseID || r.Account != acc ||
+		!strings.Contains(r.After, `"a1"`) || !strings.Contains(r.After, `"card_testing"`) || !strings.Contains(r.After, `60`) {
+		t.Errorf("open entry = %+v", r)
+	}
+
+	hit("a2", 65)
+	got = rows()
+	if len(got) != 2 || got[1].Action != "case.hit_absorbed" || got[1].Kind != "system" || got[1].CaseID != first.CaseID ||
+		!strings.Contains(got[1].After, `"a2"`) || !strings.Contains(got[1].After, `65`) {
+		t.Fatalf("after absorb: %+v", got)
+	}
+
+	hit("a2", 99) // duplicate claim
+	if n := len(rows()); n != 2 {
+		t.Fatalf("duplicate wrote audit rows: %d, want 2", n)
+	}
+
+	// A failing second hit rolls back the first hit's audit entry too.
+	bad := []scoring.RuleHit{{Rule: rules.DeviceSharingName, Score: 60}, {Rule: rules.VelocityBurstName, Score: 500}}
+	if _, _, err := cases.RecordEvent(ctx, tn, "acc-audit-rollback", "a3", t0, bad); err == nil {
+		t.Fatal("score out of range accepted")
+	}
+	if n := len(rows()); n != 2 {
+		t.Fatalf("rollback left audit rows: %d, want 2", n)
+	}
+}

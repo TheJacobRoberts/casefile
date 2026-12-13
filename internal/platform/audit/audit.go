@@ -21,8 +21,11 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 )
 
-// Action names written by casework.
+// Action names written by casework, and by the scorer (case.opened,
+// case.hit_absorbed).
 const (
+	ActionCaseOpened       = "case.opened"
+	ActionCaseHitAbsorbed  = "case.hit_absorbed"
 	ActionPermissionDenied = "permission.denied"
 	ActionCaseAssigned     = "case.assigned"
 	ActionCaseReassigned   = "case.reassigned"

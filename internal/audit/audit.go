@@ -92,6 +92,11 @@ func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 // Query returns up to limit entries matching f after cursor (empty for the first
 // page). The cursor encodes the (at, id) of the last row of the previous page.
 func (s *Store) Query(ctx context.Context, f Filter, cursor string, limit int) (Page, error) {
+	// The handler validates limit, but the store must not panic on a bad one.
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	limit = min(limit, MaxLimit)
 	p := sqlc.QueryAuditLogParams{TenantID: tenant.NorthwindPay, MaxRows: int32(limit) + 1} //nolint:gosec // limit is capped by the handler
 	if f.CaseID != uuid.Nil {
 		p.CaseID = uuid.NullUUID{UUID: f.CaseID, Valid: true}
