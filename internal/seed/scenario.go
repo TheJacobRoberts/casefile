@@ -22,6 +22,9 @@ type Env struct {
 	// BackofficeURL, when set, lets a scenario wait for and print the case it
 	// expects. Empty means fire and forget.
 	BackofficeURL string
+	// BackofficeToken is the bearer token sent to the backoffice; its user needs
+	// only read access. Empty sends no credentials, which the backoffice rejects.
+	BackofficeToken string
 	// WaitTimeout bounds how long a scenario waits for its case.
 	WaitTimeout time.Duration
 	Out         io.Writer
@@ -173,7 +176,7 @@ func waitForCase(ctx context.Context, env Env, account, rule string) (caseView, 
 	// could sort past the end once many cases are open.
 	q := url.Values{"rule": {rule}, "status": {"open"}, "limit": {"500"}}
 	for {
-		cases, err := listCases(ctx, env.BackofficeURL, q)
+		cases, err := listCases(ctx, env.BackofficeURL, env.BackofficeToken, q)
 		if err == nil {
 			for _, c := range cases {
 				if c.AccountID == account {
@@ -189,10 +192,13 @@ func waitForCase(ctx context.Context, env Env, account, rule string) (caseView, 
 	}
 }
 
-func listCases(ctx context.Context, base string, q url.Values) ([]caseView, error) {
+func listCases(ctx context.Context, base, token string, q url.Values) ([]caseView, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/cases?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req) //nolint:gosec // URL is operator-supplied
 	if err != nil {

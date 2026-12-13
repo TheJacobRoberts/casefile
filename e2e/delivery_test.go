@@ -59,7 +59,7 @@ func newDeliveryEnv(t *testing.T) (*deliveryEnv, func(topic string) *kafka.Produ
 		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,
 	}
-	srv := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
+	srv := httptest.NewServer(casework.NewPostgresHandler(pool, log, prometheus.NewRegistry()))
 	t.Cleanup(srv.Close)
 	env := &deliveryEnv{ctx: ctx, brokers: brokers, backoffice: srv.URL, q: sqlc.New(pool)}
 	producer := func(topic string) *kafka.Producer {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TheJacobRoberts/casefile/internal/platform/config"
+	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
 	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 	"github.com/TheJacobRoberts/casefile/internal/seed"
 )
@@ -36,6 +37,7 @@ func run() error {
 	var (
 		ingestURL     = fs.String("ingest-url", config.String("INGEST_URL", "http://localhost:8080"), "ingest HTTP base URL (env INGEST_URL)")
 		backofficeURL = fs.String("backoffice-url", config.String("BACKOFFICE_URL", "http://localhost:8081"), "backoffice base URL, used to confirm scenario cases; empty skips the check (env BACKOFFICE_URL)")
+		boToken       = fs.String("backoffice-token", config.String("BACKOFFICE_TOKEN", devusers.Analyst1.Token), "bearer token for the backoffice; defaults to the DEVELOPMENT analyst token that Compose loads (env BACKOFFICE_TOKEN)")
 		accounts      = fs.Int("accounts", 20, "number of synthetic accounts the background traffic uses")
 		rate          = fs.Float64("rate", 5, "background payments per second")
 		duration      = fs.Duration("duration", 0, "send background traffic for this long, e.g. 30s; 0 sends none")
@@ -88,7 +90,7 @@ func run() error {
 		if !ok {
 			return fmt.Errorf("unknown scenario %q (have: %s)", *scenario, strings.Join(seed.Names(), ", "))
 		}
-		env := seed.Env{Client: client, Rules: rs, BackofficeURL: *backofficeURL, WaitTimeout: *wait, Out: os.Stdout}
+		env := seed.Env{Client: client, Rules: rs, BackofficeURL: *backofficeURL, BackofficeToken: *boToken, WaitTimeout: *wait, Out: os.Stdout}
 		if err := sc(ctx, env); err != nil {
 			return fmt.Errorf("scenario %s: %w", *scenario, err)
 		}

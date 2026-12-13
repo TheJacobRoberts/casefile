@@ -16,6 +16,18 @@ type Account struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AuditLog struct {
+	TenantID  string             `json:"tenant_id"`
+	ID        int64              `json:"id"`
+	Actor     string             `json:"actor"`
+	ActorKind string             `json:"actor_kind"`
+	Action    string             `json:"action"`
+	Target    string             `json:"target"`
+	Before    []byte             `json:"before"`
+	After     []byte             `json:"after"`
+	At        pgtype.Timestamptz `json:"at"`
+}
+
 type Case struct {
 	ID         uuid.UUID          `json:"id"`
 	TenantID   string             `json:"tenant_id"`
@@ -34,4 +46,20 @@ type ProcessedEvent struct {
 	EventID     string             `json:"event_id"`
 	IngestedAt  pgtype.Timestamptz `json:"ingested_at"`
 	ProcessedAt pgtype.Timestamptz `json:"processed_at"`
+}
+
+type User struct {
+	TenantID    string             `json:"tenant_id"`
+	ID          string             `json:"id"`
+	DisplayName string             `json:"display_name"`
+	Kind        string             `json:"kind"`
+	Role        string             `json:"role"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type UserToken struct {
+	TokenHash string             `json:"token_hash"`
+	TenantID  string             `json:"tenant_id"`
+	UserID    string             `json:"user_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }

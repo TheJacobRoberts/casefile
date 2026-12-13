@@ -20,6 +20,8 @@ SELECT * FROM cases
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status))
   AND (sqlc.narg(rule)::text IS NULL OR rule = sqlc.narg(rule))
+  AND (sqlc.narg(assignee)::text IS NULL OR assignee = sqlc.narg(assignee))
+  AND (NOT sqlc.arg(unassigned)::boolean OR assignee IS NULL)
 ORDER BY score DESC, created_at ASC, id ASC
 LIMIT sqlc.arg(max_rows);
 
@@ -44,5 +46,16 @@ DELETE FROM processed_events WHERE processed_at < now() - sqlc.arg(retention)::i
 -- casework actions; this lets tests and later code close one through sqlc.
 UPDATE cases
 SET status = 'closed', resolution = sqlc.arg(resolution), updated_at = now()
+WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
+RETURNING *;
+
+-- name: GetCaseForUpdate :one
+-- Locks the case row so a check on its assignee and the change that follows
+-- cannot interleave with another assignment.
+SELECT * FROM cases WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: AssignCase :one
+UPDATE cases
+SET assignee = sqlc.arg(assignee), updated_at = now()
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 RETURNING *;

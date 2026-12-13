@@ -23,6 +23,10 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+// AppRole is the Postgres role the services connect as. It can INSERT and SELECT
+// on audit_log but not UPDATE or DELETE. Migrations run as the owner role.
+const AppRole = "casefile_app"
+
 // Connect opens a pool and waits until the database answers, so services can
 // start before Postgres is ready.
 func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
@@ -56,6 +60,21 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	sqlDB := stdlib.OpenDB(*pool.Config().ConnConfig)
 	defer func() { _ = sqlDB.Close() }()
 	return migrate(ctx, sqlDB)
+}
+
+// SetAppPassword sets the application role's password. Run it as the owner role
+// after Migrate (which creates the role without one). The password is quoted by
+// Postgres itself, not interpolated by the caller.
+func SetAppPassword(ctx context.Context, owner *pgxpool.Pool, password string) error {
+	var stmt string
+	err := owner.QueryRow(ctx, "SELECT format('ALTER ROLE %I PASSWORD %L', $1::text, $2::text)", AppRole, password).Scan(&stmt)
+	if err != nil {
+		return fmt.Errorf("format set-password statement: %w", err)
+	}
+	if _, err := owner.Exec(ctx, stmt); err != nil {
+		return fmt.Errorf("set %s password: %w", AppRole, err)
+	}
+	return nil
 }
 
 func migrate(ctx context.Context, sqlDB *sql.DB) error {

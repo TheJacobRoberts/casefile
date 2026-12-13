@@ -1,0 +1,86 @@
+// Package audit is the write API for the append-only audit log.
+//
+// The audit log is its own bounded context, but writing to it has to happen in
+// the same transaction as the change it records, so the writer lives here in
+// platform: a context passes its open transaction (or pool, for a record with no
+// accompanying change) to Write and imports nothing from another context. The
+// query side (by case, account, actor and time range) comes with the audit
+// context itself. The database role the services run as can INSERT and SELECT
+// on audit_log but not UPDATE or DELETE, so history cannot be edited from here
+// or anywhere else in the application.
+package audit
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/TheJacobRoberts/casefile/internal/platform/authz"
+	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
+)
+
+// Action names written by casework.
+const (
+	ActionPermissionDenied = "permission.denied"
+	ActionCaseAssigned     = "case.assigned"
+	ActionCaseReassigned   = "case.reassigned"
+)
+
+// Entry is one audit record. Before and After are marshalled to JSON; nil means
+// no value (SQL NULL). The time is set by the database.
+type Entry struct {
+	Actor     string
+	ActorKind authz.ActorKind
+	Action    string
+	// Target is what the action was about, such as "case:<uuid>".
+	Target string
+	Before any
+	After  any
+}
+
+// CaseTarget returns the Target string for a case ID.
+func CaseTarget(id string) string { return "case:" + id }
+
+// Denial builds the entry for a refused request: who tried which operation on
+// what, and why it was refused. attempted describes the request (for example the
+// assignee asked for) and is stored in After.
+func Denial(actor authz.Actor, op authz.Operation, target, reason string, attempted map[string]any) Entry {
+	after := map[string]any{"operation": string(op), "reason": reason}
+	for k, v := range attempted {
+		after[k] = v
+	}
+	return Entry{Actor: actor.ID, ActorKind: actor.Kind, Action: ActionPermissionDenied, Target: target, After: after}
+}
+
+// Write appends e to the audit log using db, which should be the caller's
+// transaction when the entry records a change made in it.
+func Write(ctx context.Context, db sqlc.DBTX, e Entry) error {
+	before, err := marshal(e.Before)
+	if err != nil {
+		return err
+	}
+	after, err := marshal(e.After)
+	if err != nil {
+		return err
+	}
+	err = sqlc.New(db).InsertAuditEntry(ctx, sqlc.InsertAuditEntryParams{
+		TenantID: tenant.NorthwindPay, Actor: e.Actor, ActorKind: string(e.ActorKind),
+		Action: e.Action, Target: e.Target, Before: before, After: after,
+	})
+	if err != nil {
+		return fmt.Errorf("write audit entry %s: %w", e.Action, err)
+	}
+	return nil
+}
+
+func marshal(v any) ([]byte, error) {
+	if v == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("marshal audit value: %w", err)
+	}
+	return b, nil
+}

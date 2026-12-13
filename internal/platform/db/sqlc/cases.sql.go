@@ -12,6 +12,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const assignCase = `-- name: AssignCase :one
+UPDATE cases
+SET assignee = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at
+`
+
+type AssignCaseParams struct {
+	Assignee *string   `json:"assignee"`
+	TenantID string    `json:"tenant_id"`
+	ID       uuid.UUID `json:"id"`
+}
+
+func (q *Queries) AssignCase(ctx context.Context, arg AssignCaseParams) (Case, error) {
+	row := q.db.QueryRow(ctx, assignCase, arg.Assignee, arg.TenantID, arg.ID)
+	var i Case
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.AccountID,
+		&i.Rule,
+		&i.Score,
+		&i.Status,
+		&i.Resolution,
+		&i.Assignee,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const closeCase = `-- name: CloseCase :one
 UPDATE cases
 SET status = 'closed', resolution = $1, updated_at = now()
@@ -72,20 +103,53 @@ func (q *Queries) GetCase(ctx context.Context, arg GetCaseParams) (Case, error) 
 	return i, err
 }
 
+const getCaseForUpdate = `-- name: GetCaseForUpdate :one
+SELECT id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at FROM cases WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type GetCaseForUpdateParams struct {
+	TenantID string    `json:"tenant_id"`
+	ID       uuid.UUID `json:"id"`
+}
+
+// Locks the case row so a check on its assignee and the change that follows
+// cannot interleave with another assignment.
+func (q *Queries) GetCaseForUpdate(ctx context.Context, arg GetCaseForUpdateParams) (Case, error) {
+	row := q.db.QueryRow(ctx, getCaseForUpdate, arg.TenantID, arg.ID)
+	var i Case
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.AccountID,
+		&i.Rule,
+		&i.Score,
+		&i.Status,
+		&i.Resolution,
+		&i.Assignee,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listCases = `-- name: ListCases :many
 SELECT id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at FROM cases
 WHERE tenant_id = $1
   AND ($2::text IS NULL OR status = $2)
   AND ($3::text IS NULL OR rule = $3)
+  AND ($4::text IS NULL OR assignee = $4)
+  AND (NOT $5::boolean OR assignee IS NULL)
 ORDER BY score DESC, created_at ASC, id ASC
-LIMIT $4
+LIMIT $6
 `
 
 type ListCasesParams struct {
-	TenantID string  `json:"tenant_id"`
-	Status   *string `json:"status"`
-	Rule     *string `json:"rule"`
-	MaxRows  int32   `json:"max_rows"`
+	TenantID   string  `json:"tenant_id"`
+	Status     *string `json:"status"`
+	Rule       *string `json:"rule"`
+	Assignee   *string `json:"assignee"`
+	Unassigned bool    `json:"unassigned"`
+	MaxRows    int32   `json:"max_rows"`
 }
 
 func (q *Queries) ListCases(ctx context.Context, arg ListCasesParams) ([]Case, error) {
@@ -93,6 +157,8 @@ func (q *Queries) ListCases(ctx context.Context, arg ListCasesParams) ([]Case, e
 		arg.TenantID,
 		arg.Status,
 		arg.Rule,
+		arg.Assignee,
+		arg.Unassigned,
 		arg.MaxRows,
 	)
 	if err != nil {

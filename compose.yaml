@@ -48,6 +48,23 @@ services:
     ports:
       - "8000:8000"
 
+  # One-shot: applies migrations as the database owner, sets the application
+  # role's password and loads the DEVELOPMENT fixture users. Only this service
+  # holds the owner credentials; the services below connect as casefile_app.
+  migrate:
+    build:
+      context: .
+      args:
+        SERVICE: migrate
+    environment:
+      MIGRATE_DATABASE_URL: postgres://casefile:casefile@postgres:5432/casefile
+      APP_DB_PASSWORD: casefile_app
+      SEED_DEV_USERS: "true"
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   ingest:
     build:
       context: .
@@ -74,7 +91,7 @@ services:
         SERVICE: scorer
     environment:
       KAFKA_BROKERS: redpanda:29092
-      DATABASE_URL: postgres://casefile:casefile@postgres:5432/casefile
+      DATABASE_URL: postgres://casefile_app:casefile_app@postgres:5432/casefile
       REDIS_ADDR: redis:6379
       HTTP_ADDR: ":8082"
     depends_on:
@@ -82,6 +99,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -91,10 +110,12 @@ services:
       args:
         SERVICE: backoffice
     environment:
-      DATABASE_URL: postgres://casefile:casefile@postgres:5432/casefile
+      DATABASE_URL: postgres://casefile_app:casefile_app@postgres:5432/casefile
       HTTP_ADDR: ":8081"
     ports:
       - "8081:8081"
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully

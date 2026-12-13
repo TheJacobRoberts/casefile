@@ -15,6 +15,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/TheJacobRoberts/casefile/internal/casework"
+	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
@@ -68,7 +69,7 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 		}
 		return err
 	})
-	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
+	backoffice := httptest.NewServer(casework.NewPostgresHandler(pool, log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)
 
 	client := seed.NewClient(ingestSrv.URL, "test")
@@ -101,7 +102,7 @@ func TestSeedBackgroundTrafficAndCardTestingScenario(t *testing.T) {
 		t.Fatal("card-testing scenario is not registered")
 	}
 	var out bytes.Buffer
-	env := seed.Env{Client: client, Rules: ruleSet, BackofficeURL: backoffice.URL, WaitTimeout: 60 * time.Second, Out: &out}
+	env := seed.Env{Client: client, Rules: ruleSet, BackofficeURL: backoffice.URL, BackofficeToken: devusers.Analyst1.Token, WaitTimeout: 60 * time.Second, Out: &out}
 	if err := sc(ctx, env); err != nil {
 		t.Fatalf("scenario: %v\n%s", err, out.String())
 	}

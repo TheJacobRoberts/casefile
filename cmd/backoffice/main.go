@@ -32,17 +32,14 @@ func run(log *slog.Logger) error {
 	defer stop()
 
 	addr := config.String("HTTP_ADDR", ":8081")
-	pool, err := db.Connect(ctx, config.String("DATABASE_URL", "postgres://casefile:casefile@localhost:5432/casefile"))
+	pool, err := db.Connect(ctx, config.String("DATABASE_URL", "postgres://casefile_app:casefile_app@localhost:5432/casefile"))
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	if err := db.Migrate(ctx, pool); err != nil {
-		return err
-	}
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	log.Info("backoffice listening", "addr", addr)
-	return httpserver.Run(ctx, addr, casework.NewHandler(casework.NewPostgresReader(pool), log, reg))
+	return httpserver.Run(ctx, addr, casework.NewPostgresHandler(pool, log, reg))
 }

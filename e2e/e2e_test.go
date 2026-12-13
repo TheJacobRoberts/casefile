@@ -22,6 +22,7 @@ import (
 
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/ingest"
+	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
 	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
@@ -38,7 +39,12 @@ type caseList struct {
 
 func getJSON(t *testing.T, url string, v any) int {
 	t.Helper()
-	resp, err := http.Get(url) //nolint:gosec,noctx // test URL
+	req, err := http.NewRequest(http.MethodGet, url, nil) //nolint:noctx // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+devusers.Analyst1.Token)
+	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test URL
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +174,7 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 	}
 	cons := startConsumer(t, ctx, log, brokers, "scorer-e2e", topic, handle)
 
-	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
+	backoffice := httptest.NewServer(casework.NewPostgresHandler(pool, log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)
 
 	// Below the count threshold, and above the amount ceiling: neither opens a case.
@@ -245,7 +251,7 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 	t.Cleanup(prod.Close)
 	ingestSrv := httptest.NewServer(newIngestHandler(prod, store, log))
 	t.Cleanup(ingestSrv.Close)
-	backoffice := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), log, prometheus.NewRegistry()))
+	backoffice := httptest.NewServer(casework.NewPostgresHandler(pool, log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)
 
 	if err := prod.Publish(ctx, []byte("acc-poison"), []byte("\xff\xff not protobuf")); err != nil {

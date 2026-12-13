@@ -13,6 +13,7 @@ import (
 
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
@@ -56,11 +57,16 @@ func TestBackofficeCaseQueue(t *testing.T) {
 	if _, err := q.CloseCase(ctx, sqlc.CloseCaseParams{TenantID: tenant.NorthwindPay, ID: closed.ID, Resolution: &resolution}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(casework.NewHandler(casework.NewPostgresReader(pool), logging.New(io.Discard, "test"), prometheus.NewRegistry()))
+	srv := httptest.NewServer(casework.NewPostgresHandler(pool, logging.New(io.Discard, "test"), prometheus.NewRegistry()))
 	defer srv.Close()
 
 	get := func(path string) (int, []byte) {
-		resp, err := http.Get(srv.URL + path) //nolint:noctx // test
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil) //nolint:noctx // test
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+devusers.Analyst1.Token)
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

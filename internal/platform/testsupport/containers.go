@@ -5,6 +5,7 @@ package testsupport
 import (
 	"context"
 	"net"
+	"net/url"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/db"
 	platformdynamo "github.com/TheJacobRoberts/casefile/internal/platform/dynamodb"
 	"github.com/TheJacobRoberts/casefile/internal/platform/idempotency"
+	"github.com/TheJacobRoberts/casefile/internal/platform/identity"
 )
 
 // Redpanda starts a broker and returns its seed brokers.
@@ -34,8 +36,21 @@ func Redpanda(t *testing.T) []string {
 	return []string{broker}
 }
 
-// Postgres starts a database, applies the migrations and returns a pool.
+// AppPassword is the application role's password in test databases.
+const AppPassword = "casefile_app_test"
+
+// Postgres starts a database, applies the migrations as the owner role, loads the
+// dev fixture users and returns a pool connected as the application role, like
+// the services. Use PostgresWithOwner when a test needs the owner too.
 func Postgres(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	app, _ := PostgresWithOwner(t)
+	return app
+}
+
+// PostgresWithOwner is Postgres, and also returns a pool connected as the owner
+// role, for the few tests that must do what the application role cannot.
+func PostgresWithOwner(t *testing.T) (app, owner *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
 	c, err := postgres.Run(ctx, "postgres:17-alpine",
@@ -45,19 +60,35 @@ func Postgres(t *testing.T) *pgxpool.Pool {
 		postgres.BasicWaitStrategies(),
 	)
 	cleanup(t, c, err)
-	url, err := c.ConnectionString(ctx, "sslmode=disable")
+	ownerURL, err := c.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := db.Connect(ctx, url)
+	owner, err = db.Connect(ctx, ownerURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
-	if err := db.Migrate(ctx, pool); err != nil {
+	t.Cleanup(owner.Close)
+	if err := db.Migrate(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	return pool
+	if err := db.SetAppPassword(ctx, owner, AppPassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := identity.LoadDevUsers(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(ownerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(db.AppRole, AppPassword)
+	app, err = db.Connect(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	return app, owner
 }
 
 // Redis starts a server and returns its host:port address.

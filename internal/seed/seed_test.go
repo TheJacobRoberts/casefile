@@ -156,3 +156,21 @@ func TestScenariosSendWhatTheRulesNeed(t *testing.T) {
 		t.Error("invalid thresholds accepted")
 	}
 }
+
+// The backoffice rejects requests without an identity, so polling must send the
+// configured bearer token.
+func TestWaitForCaseSendsTheBackofficeToken(t *testing.T) {
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"cases":[{"id":"c1","account_id":"acc","rule":"card_testing","score":60,"status":"open"}]}`))
+	}))
+	defer srv.Close()
+	env := Env{BackofficeURL: srv.URL, BackofficeToken: "tok", WaitTimeout: 5 * time.Second}
+	if _, err := waitForCase(context.Background(), env, "acc", "card_testing"); err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer tok" {
+		t.Errorf("Authorization = %q, want %q", auth, "Bearer tok")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,7 +18,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/TheJacobRoberts/casefile/internal/platform/audit"
+	"github.com/TheJacobRoberts/casefile/internal/platform/authz"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/identity"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 )
 
@@ -45,31 +49,74 @@ type Case struct {
 // ErrNotFound is returned by a Reader when a case does not exist.
 var ErrNotFound = errors.New("case not found")
 
+// ListFilter narrows the queue. Empty fields mean no filter.
+type ListFilter struct {
+	Status string
+	Rule   string
+	// Assignee is a user ID; Unassigned selects cases nobody holds. They are
+	// alternatives; Unassigned wins if both are set.
+	Assignee   string
+	Unassigned bool
+}
+
 // Reader reads cases. The API depends on this narrow interface, not on the
 // Postgres schema.
 type Reader interface {
-	// List returns cases ordered by score, highest first, then age, oldest
-	// first. Empty status or rule means no filter.
-	List(ctx context.Context, status, rule string, limit int) ([]Case, error)
+	// List returns cases ordered by score, highest first, then age, oldest first.
+	List(ctx context.Context, f ListFilter, limit int) ([]Case, error)
 	Get(ctx context.Context, id uuid.UUID) (Case, error)
 }
 
-// PostgresReader reads cases from the shared Postgres schema.
-type PostgresReader struct {
+// Authenticator turns a bearer token into the actor making the request. It
+// returns identity.ErrUnauthenticated for a token it does not know.
+type Authenticator interface {
+	Authenticate(ctx context.Context, token string) (authz.Actor, error)
+}
+
+// Errors returned by an Assigner.
+var (
+	ErrCaseClosed      = errors.New("case is closed")
+	ErrUnknownAssignee = errors.New("assignee is not a known user")
+)
+
+// DeniedError is returned when the permission check refuses a request. The
+// denial has already been audited by the time the caller sees it.
+type DeniedError struct{ Reason string }
+
+func (e *DeniedError) Error() string { return "permission denied: " + e.Reason }
+
+// Assigner changes a case's assignee. Implementations run the permission check
+// and write the audit entry (the change, or the denial) in one transaction with
+// the change.
+type Assigner interface {
+	Assign(ctx context.Context, actor authz.Actor, id uuid.UUID, assignee string) (Case, error)
+}
+
+// DenialRecorder audits a refused request that made no change of its own.
+type DenialRecorder interface {
+	RecordDenial(ctx context.Context, actor authz.Actor, op authz.Operation, target, reason string) error
+}
+
+// PostgresStore implements Reader, Assigner and DenialRecorder over the shared
+// Postgres schema.
+type PostgresStore struct {
 	pool *pgxpool.Pool
 }
 
-// NewPostgresReader returns a Reader backed by Postgres.
-func NewPostgresReader(pool *pgxpool.Pool) *PostgresReader { return &PostgresReader{pool: pool} }
+// NewPostgresStore returns a store backed by Postgres.
+func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
 
 // List implements Reader.
-func (r *PostgresReader) List(ctx context.Context, status, rule string, limit int) ([]Case, error) {
-	p := sqlc.ListCasesParams{TenantID: tenant.NorthwindPay, MaxRows: int32(limit)} //nolint:gosec // limit is capped by the handler
-	if status != "" {
-		p.Status = &status
+func (r *PostgresStore) List(ctx context.Context, f ListFilter, limit int) ([]Case, error) {
+	p := sqlc.ListCasesParams{TenantID: tenant.NorthwindPay, MaxRows: int32(limit), Unassigned: f.Unassigned} //nolint:gosec // limit is capped by the handler
+	if f.Status != "" {
+		p.Status = &f.Status
 	}
-	if rule != "" {
-		p.Rule = &rule
+	if f.Rule != "" {
+		p.Rule = &f.Rule
+	}
+	if f.Assignee != "" && !f.Unassigned {
+		p.Assignee = &f.Assignee
 	}
 	rows, err := sqlc.New(r.pool).ListCases(ctx, p)
 	if err != nil {
@@ -83,7 +130,7 @@ func (r *PostgresReader) List(ctx context.Context, status, rule string, limit in
 }
 
 // Get implements Reader.
-func (r *PostgresReader) Get(ctx context.Context, id uuid.UUID) (Case, error) {
+func (r *PostgresStore) Get(ctx context.Context, id uuid.UUID) (Case, error) {
 	row, err := sqlc.New(r.pool).GetCase(ctx, sqlc.GetCaseParams{TenantID: tenant.NorthwindPay, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Case{}, ErrNotFound
@@ -92,6 +139,94 @@ func (r *PostgresReader) Get(ctx context.Context, id uuid.UUID) (Case, error) {
 		return Case{}, err
 	}
 	return toCase(row), nil
+}
+
+// RecordDenial implements DenialRecorder.
+func (r *PostgresStore) RecordDenial(ctx context.Context, actor authz.Actor, op authz.Operation, target, reason string) error {
+	return audit.Write(ctx, r.pool, audit.Denial(actor, op, target, reason, nil))
+}
+
+// Assign implements Assigner. The case row is locked for the whole transaction,
+// so the check on the current assignee and the update cannot interleave with
+// another assignment; the audit entry commits or rolls back with the change.
+func (r *PostgresStore) Assign(ctx context.Context, actor authz.Actor, id uuid.UUID, assignee string) (Case, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Case{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := sqlc.New(tx)
+
+	row, err := q.GetCaseForUpdate(ctx, sqlc.GetCaseForUpdateParams{TenantID: tenant.NorthwindPay, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Case{}, ErrNotFound
+	}
+	if err != nil {
+		return Case{}, err
+	}
+	current := ""
+	if row.Assignee != nil {
+		current = *row.Assignee
+	}
+
+	// Assigning to oneself is "assign"; assigning to anyone else is "reassign".
+	op := authz.OpReassign
+	if assignee == actor.ID {
+		op = authz.OpAssign
+	}
+	target := audit.CaseTarget(id.String())
+	if d := authz.Check(actor, op, authz.Target{CaseAssignee: current, NewAssignee: assignee}); !d.Allowed {
+		attempted := map[string]any{"assignee": assignee, "current_assignee": nilIfEmpty(current)}
+		if err := audit.Write(ctx, tx, audit.Denial(actor, op, target, d.Reason, attempted)); err != nil {
+			return Case{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return Case{}, err
+		}
+		return Case{}, &DeniedError{Reason: d.Reason}
+	}
+
+	if row.Status == "closed" {
+		return Case{}, ErrCaseClosed
+	}
+	exists, err := identity.NewStore(tx).UserExists(ctx, assignee)
+	if err != nil {
+		return Case{}, err
+	}
+	if !exists {
+		return Case{}, ErrUnknownAssignee
+	}
+	if current == assignee {
+		return toCase(row), nil // already theirs: nothing changed, nothing to audit
+	}
+
+	updated, err := q.AssignCase(ctx, sqlc.AssignCaseParams{TenantID: tenant.NorthwindPay, ID: id, Assignee: &assignee})
+	if err != nil {
+		return Case{}, err
+	}
+	action := audit.ActionCaseAssigned
+	if op == authz.OpReassign {
+		action = audit.ActionCaseReassigned
+	}
+	err = audit.Write(ctx, tx, audit.Entry{
+		Actor: actor.ID, ActorKind: actor.Kind, Action: action, Target: target,
+		Before: map[string]any{"assignee": nilIfEmpty(current)},
+		After:  map[string]any{"assignee": assignee},
+	})
+	if err != nil {
+		return Case{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Case{}, err
+	}
+	return toCase(updated), nil
+}
+
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func toCase(row sqlc.Case) Case {
@@ -110,27 +245,104 @@ func toCase(row sqlc.Case) Case {
 	return c
 }
 
-type api struct {
-	cases Reader
-	log   *slog.Logger
+// Deps are the collaborators of the backoffice handler.
+type Deps struct {
+	Cases    Reader
+	Assigner Assigner
+	Auth     Authenticator
+	Denials  DenialRecorder
+	Log      *slog.Logger
+	Registry *prometheus.Registry
 }
 
-// NewHandler builds the backoffice HTTP handler and exposes reg on /metrics.
-func NewHandler(cases Reader, log *slog.Logger, reg *prometheus.Registry) http.Handler {
-	a := &api{cases: cases, log: log}
+// NewPostgresHandler builds the handler with every collaborator backed by pool.
+// The pool should connect as the application role.
+func NewPostgresHandler(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry) http.Handler {
+	store := NewPostgresStore(pool)
+	return NewHandler(Deps{Cases: store, Assigner: store, Auth: identity.NewStore(pool), Denials: store, Log: log, Registry: reg})
+}
+
+type api struct {
+	Deps
+}
+
+// NewHandler builds the backoffice HTTP handler and exposes the registry on
+// /metrics. Every /v1 route needs "Authorization: Bearer <token>" and runs the
+// permission check; healthz and metrics are open.
+func NewHandler(d Deps) http.Handler {
+	a := &api{d}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/cases", a.listCases)
-	mux.HandleFunc("GET /v1/cases/{id}", a.getCase)
+	mux.HandleFunc("GET /v1/cases", a.authenticated(authz.OpViewCase, a.listCases))
+	mux.HandleFunc("GET /v1/cases/{id}", a.authenticated(authz.OpViewCase, a.getCase))
+	mux.HandleFunc("PUT /v1/cases/{id}/assignee", a.authenticated("", a.assignCase))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	mux.Handle("GET /metrics", promhttp.HandlerFor(d.Registry, promhttp.HandlerOpts{}))
 	return mux
 }
 
+// authenticated resolves the caller and, when op is set, runs the permission
+// check for it, auditing and answering 403 on a deny. Handlers whose operation
+// depends on the request body (assign) pass "" and check it themselves.
+func (a *api) authenticated(op authz.Operation, next func(http.ResponseWriter, *http.Request, authz.Actor)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
+			unauthorized(w)
+			return
+		}
+		actor, err := a.Auth.Authenticate(r.Context(), strings.TrimSpace(token))
+		if errors.Is(err, identity.ErrUnauthenticated) {
+			unauthorized(w)
+			return
+		}
+		if err != nil {
+			a.log().Error("authenticate", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if op != "" {
+			target := ""
+			if id := r.PathValue("id"); id != "" {
+				target = audit.CaseTarget(id)
+			}
+			if d := authz.Check(actor, op, authz.Target{}); !d.Allowed {
+				a.denied(w, r, actor, op, target, d.Reason)
+				return
+			}
+		}
+		next(w, r, actor)
+	}
+}
+
+func (a *api) log() *slog.Logger {
+	if a.Log != nil {
+		return a.Log
+	}
+	return slog.Default()
+}
+
+// denied audits a refusal and answers 403. If the audit write fails the request
+// is a 500: a denial that left no record must not look handled.
+func (a *api) denied(w http.ResponseWriter, r *http.Request, actor authz.Actor, op authz.Operation, target, reason string) {
+	if err := a.Denials.RecordDenial(r.Context(), actor, op, target, reason); err != nil {
+		a.log().Error("audit denial", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeError(w, http.StatusForbidden, "permission denied: "+reason)
+}
+
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="casefile"`)
+	writeError(w, http.StatusUnauthorized, "missing or invalid bearer token")
+}
+
 // listCases returns the case queue: open cases unless ?status= says otherwise,
-// filterable by ?rule=, highest score first and oldest first among equals.
-func (a *api) listCases(w http.ResponseWriter, r *http.Request) {
+// filterable by ?rule= and ?assignee= (a user ID, or "unassigned"), highest score
+// first and oldest first among equals.
+func (a *api) listCases(w http.ResponseWriter, r *http.Request, _ authz.Actor) {
 	q := r.URL.Query()
 	status := "open"
 	if q.Has("status") {
@@ -149,32 +361,79 @@ func (a *api) listCases(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	cases, err := a.cases.List(r.Context(), status, q.Get("rule"), limit)
+	f := ListFilter{Status: status, Rule: q.Get("rule")}
+	if as := q.Get("assignee"); as == UnassignedFilter {
+		f.Unassigned = true
+	} else {
+		f.Assignee = as
+	}
+	cases, err := a.Cases.List(r.Context(), f, limit)
 	if err != nil {
-		a.log.Error("list cases", "error", err)
+		a.log().Error("list cases", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cases": cases})
 }
 
-func (a *api) getCase(w http.ResponseWriter, r *http.Request) {
+// UnassignedFilter is the ?assignee= value that selects cases nobody holds.
+const UnassignedFilter = "unassigned"
+
+func (a *api) getCase(w http.ResponseWriter, r *http.Request, _ authz.Actor) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "id must be a UUID")
 		return
 	}
-	c, err := a.cases.Get(r.Context(), id)
+	c, err := a.Cases.Get(r.Context(), id)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "case not found")
 		return
 	}
 	if err != nil {
-		a.log.Error("get case", "error", err)
+		a.log().Error("get case", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
+}
+
+// assignCase sets the case's assignee: PUT /v1/cases/{id}/assignee with
+// {"assignee": "<user id>"}. An actor naming themselves is assigning (analyst and
+// up, unless someone else holds the case); naming anyone else is reassigning
+// (lead and up). Refusals are 403 and audited.
+func (a *api) assignCase(w http.ResponseWriter, r *http.Request, actor authz.Actor) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "id must be a UUID")
+		return
+	}
+	var body struct {
+		Assignee string `json:"assignee"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || body.Assignee == "" {
+		writeError(w, http.StatusBadRequest, `body must be {"assignee": "<user id>"}`)
+		return
+	}
+	c, err := a.Assigner.Assign(r.Context(), actor, id, body.Assignee)
+	var denied *DeniedError
+	switch {
+	case errors.As(err, &denied):
+		writeError(w, http.StatusForbidden, denied.Error())
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "case not found")
+	case errors.Is(err, ErrCaseClosed):
+		writeError(w, http.StatusConflict, "case is closed")
+	case errors.Is(err, ErrUnknownAssignee):
+		writeError(w, http.StatusUnprocessableEntity, "assignee is not a known user")
+	case err != nil:
+		a.log().Error("assign case", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+	default:
+		writeJSON(w, http.StatusOK, c)
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
