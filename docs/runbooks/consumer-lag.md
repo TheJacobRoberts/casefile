@@ -8,7 +8,7 @@ Two consumer groups read `payments.events`: `scorer` (opens cases) and `backoffi
 
 - `ConsumerLagGrowing` (critical): a group is more than 100 records behind and was still growing 3 minutes ago, for 2 minutes. New payments are not being scored, so fraud is not being detected.
 - `ConsumerLagHigh` (warning): more than 100 records behind for 10 minutes, growing or not. A stalled consumer with no new traffic looks like this.
-- `ScorerEventsFailing` (warning): more than 5 poison or error results in 2 minutes (one transient error does not fire it). A stuck record is retried every second and counted each time.
+- `ScorerEventsFailing` (warning): more than 5 `error` results in 2 minutes (one transient error does not fire it): a dependency is failing and the record is retried every second, counted each time. A malformed event no longer fires this: it is dead-lettered once (`DeadLetteredRecords`, see `docs/runbooks/dead-letter-queue.md`).
 - Analysts: no new cases for fresh card-testing traffic; the case account context (`GET /v1/cases/{id}/account`) does not show recent payments.
 
 ## Confirm
@@ -34,19 +34,19 @@ Two consumer groups read `payments.events`: `scorer` (opens cases) and `backoffi
 
    ```
    docker compose ps scorer backoffice
-   docker compose logs scorer | grep 'processing failed' | tail -3
-   docker compose logs backoffice | grep 'processing failed' | tail -3
+   docker compose logs scorer | grep -E 'processing failed|dead-letter publish failed' | tail -3
+   docker compose logs backoffice | grep -E 'processing failed|dead-letter publish failed' | tail -3
    ```
 
-   A poison record logs `processing failed, retrying` once a second with the same `partition` and `offset`, and an error like `poison payment event: unparseable`. Each line has a `trace_id`: open `http://localhost:16686/trace/<trace_id>` in Jaeger to see the attempt.
+   A failing dependency logs `processing failed, retrying` once a second with the same `partition` and `offset`. A malformed record is not retried: it logs `poison record moved to the dead-letter topic` once. Repeated `dead-letter publish failed, retrying` means the DLQ publish itself is failing (see the fallback below). Each line has a `trace_id`: open `http://localhost:16686/trace/<trace_id>` in Jaeger to see the attempt.
 
-4. Is the scorer erroring or poison?
+4. Is the scorer erroring?
 
    ```
    curl -s localhost:9091/api/v1/query --data-urlencode 'query=increase(scorer_events_processed_total{result=~"poison|error"}[2m])'
    ```
 
-   `poison` is a malformed event (nothing will fix it by retrying). `error` is a dependency (Postgres, Redis) failing: check `docker compose ps postgres redis` and the scorer log's `error` field. Slow but healthy: lag grows without any failures logged; look at `scorer_event_duration_seconds` on the Grafana dashboard.
+   `poison` counts malformed events, each once, because they are dead-lettered. `error` is a dependency (Postgres, Redis) failing: check `docker compose ps postgres redis` and the scorer log's `error` field. Slow but healthy: lag grows without any failures logged; look at `scorer_event_duration_seconds` on the Grafana dashboard.
 
 5. Read the stuck record (replace the partition and offset with the ones in the log). Do not copy the value from a terminal: it is raw protobuf (or garbage) and does not survive copying. Write it to a file as base64:
 
@@ -62,19 +62,20 @@ Two consumer groups read `payments.events`: `scorer` (opens cases) and `backoffi
 | Evidence | Cause |
 | --- | --- |
 | `rpk group describe` shows no members | The consumer crashed or was stopped. `docker compose start scorer`, then read its logs for why it died. |
-| Same partition and offset repeating in `processing failed` logs, `ScorerEventsFailing` firing | Poison event. See below. |
+| `dead-letter publish failed, retrying` repeating for one partition and offset | A poison record whose dead-letter publish is failing. See the fallback below. |
+| `DeadLetteredRecords` firing, lag near 0 | A malformed event was moved aside; see `docs/runbooks/dead-letter-queue.md`. Not a stall. |
 | `result="error"` rising, Postgres or Redis errors in the log | Dependency outage. Fix the dependency; the consumer resumes by itself. |
 | No errors, lag grows during a burst, then shrinks | Slow consumer or a load spike. It is catching up; watch the trend. |
 | Group state `PreparingRebalance` or members flapping | Rebalance. Usually brief; if it persists, restart the consumer. |
-| Only `backoffice-account-context` is behind | Its projector is stuck on a malformed event or a DB error (it has no failure metric yet; use its log). |
+| Only `backoffice-account-context` is behind | Its projector is failing on a DB error (it has no failure metric yet; use its log), or its dead-letter publish is failing. |
 
 ## Mitigate
 
 **Consumer down or dependency failing.** Start the consumer or fix the dependency. Nothing else is needed: offsets are committed only after a record is handled, so it resumes where it stopped and the lag drains. Alerts resolve once lag is back under 100, or no longer growing (`ConsumerLagHigh` resolves when lag is under 100).
 
-**Poison event (no dead-letter queue yet; it arrives with ticket #20).** The consumer retries it forever, and every payment behind it, on any partition (records are handled one at a time), is not scored. The only fix today is to skip the record by moving the group's committed offset past it, by hand.
+**Poison event, fallback (only when the dead-letter publish itself is failing).** A malformed record is normally moved to `payments.events.dlq` and skipped by the consumer, with no action needed. If Kafka rejects the dead-letter publish, the consumer keeps retrying the publish without committing, and every payment behind it, on any partition (records are handled one at a time), is not scored. Fix the broker or the `payments.events.dlq` topic first: the consumer then recovers by itself. Only if that cannot be done, skip the record by moving the group's committed offset past it, by hand.
 
-**Risk, before you run anything.** The skipped record is never processed by that group. If it was a genuine payment mis-flagged as poison, that payment is not scored, so a case it would have opened may never open, and Redis velocity counters miss it. That is why capturing it (step 1) is required, not optional. Do not seek to `--to end`: that silently drops every unprocessed payment on the partition. The malformed record also stalls `backoffice-account-context` at the same offset, so both groups need the skip.
+**Risk, before you run anything.** The skipped record is never processed by that group. If it was a genuine payment mis-flagged as poison, that payment is not scored, so a case it would have opened may never open, and Redis velocity counters miss it. That is why capturing it (step 1) is required, not optional. Do not seek to `--to end`: that silently drops every unprocessed payment on the partition. The same record is stuck for `backoffice-account-context` at the same offset, so both groups need the skip.
 
 1. **Capture the record first** (confirm step 5 above produced a non-empty `poison-<partition>-<offset>.txt`). To check the capture is exact, decode it and compare it with a raw read; `cmp` prints nothing when they match:
 
@@ -107,7 +108,7 @@ Two consumer groups read `payments.events`: `scorer` (opens cases) and `backoffi
 awk '{printf "%s %s\n", $3, $4}' poison-5-0.txt | docker compose exec -T redpanda rpk topic produce payments.events -p 5 -f '%k{base64} %v{base64}\n'
 ```
 
-Replay is safe to repeat: the scorer dedupes on `event_id` (`processed_events`), and the backoffice projector inserts with `ON CONFLICT DO NOTHING`. A genuinely malformed record will stall the consumers again, so do not replay one; it is for records that were valid. The capture and replay commands were checked byte-for-byte (the value, including non-UTF-8 bytes, round-trips).
+Replay is safe to repeat: the scorer dedupes on `event_id` (`processed_events`), and the backoffice projector inserts with `ON CONFLICT DO NOTHING`. A genuinely malformed record is dead-lettered again, so do not replay one; it is for records that were valid. For records already in the DLQ use `cmd/dlq-replay` (`docs/runbooks/dead-letter-queue.md`) instead. The capture and replay commands were checked byte-for-byte (the value, including non-UTF-8 bytes, round-trips).
 
 ## The lag numbers are missing or stale
 
@@ -122,5 +123,5 @@ Replay is safe to repeat: the scorer dedupes on `event_id` (`processed_events`),
 
 - File an incident note with the event's partition, offset and value and when it was skipped (`docs/incidents/`).
 - Find where the malformed event came from. Ingest validates payments, so a bad record means a producer bypassed it (the seed tool's `-malformed-event` does, deliberately).
-- The dead-letter topic `payments.events.dlq` (ticket #20) replaces the by-hand skip: a poison record will be moved aside and processing continues. Extend it to the backoffice consumer, which has the same problem.
+- The dead-letter topic `payments.events.dlq` (ticket #20) replaces the by-hand skip for both consumers.
 - Alert thresholds are demo values; tune them in `deploy/prometheus/alerts.yml` and keep the header comment there in sync.

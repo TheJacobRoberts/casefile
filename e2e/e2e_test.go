@@ -3,9 +3,9 @@
 package e2e_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -101,12 +101,12 @@ type consumer struct {
 	err    error // valid once done is closed
 }
 
-func startConsumer(t *testing.T, ctx context.Context, log *slog.Logger, brokers []string, group, topic string, h kafka.Handler) *consumer {
+func startConsumer(t *testing.T, ctx context.Context, log *slog.Logger, brokers []string, group, topic string, h kafka.Handler, opts ...kafka.Option) *consumer {
 	t.Helper()
 	cctx, cancel := context.WithCancel(ctx)
 	c := &consumer{cancel: cancel, done: make(chan struct{})}
 	go func() {
-		c.err = kafka.Consume(cctx, log, brokers, group, topic, h)
+		c.err = kafka.Consume(cctx, log, brokers, group, topic, h, opts...)
 		close(c.done)
 	}()
 	t.Cleanup(func() {
@@ -229,22 +229,26 @@ func TestCardTestingOpensCaseVisibleInBackoffice(t *testing.T) {
 	})
 }
 
-// A malformed event is never committed and stalls the consumer: valid events
-// behind it are not scored until the dead-letter path exists.
-func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
+// A malformed event is dead-lettered (original bytes, reason header), its offset
+// is committed, and valid events behind it on the same partition still open
+// cases.
+func TestPoisonEventIsDeadLetteredAndLaterEventsStillScored(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
 	}
 	brokers := testsupport.Redpanda(t)
 	topic := testsupport.Topic(baseTopic)
+	dlqTopic := testsupport.Topic(kafka.TopicPaymentsDLQ)
 	pool := testsupport.Postgres(t)
 	rdb := redis.NewClient(&redis.Options{Addr: testsupport.Redis(t)})
 	t.Cleanup(func() { _ = rdb.Close() })
 	log := logging.New(io.Discard, "test")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	if err := kafka.EnsureTopic(ctx, brokers, topic, 1); err != nil {
-		t.Fatal(err)
+	for _, tp := range []string{topic, dlqTopic} {
+		if err := kafka.EnsureTopic(ctx, brokers, tp, 1); err != nil {
+			t.Fatal(err)
+		}
 	}
 	store := testsupport.IdempotencyStore(t, time.Hour)
 	prod, err := kafka.NewProducer(brokers, topic, 5*time.Second)
@@ -257,7 +261,8 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 	backoffice := httptest.NewServer(casework.NewPostgresHandler(pool, log, prometheus.NewRegistry()))
 	t.Cleanup(backoffice.Close)
 
-	if err := prod.Publish(ctx, []byte("acc-poison"), []byte("\xff\xff not protobuf")); err != nil {
+	poison := []byte("\xff\xff not protobuf")
+	if err := prod.Publish(ctx, []byte("acc-poison"), poison); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
@@ -271,38 +276,65 @@ func TestPoisonEventStallsConsumerWithoutCommitting(t *testing.T) {
 		Cases:    scoring.NewPostgresCases(pool, 24*time.Hour),
 		Log:      log,
 	}
-	var poisoned atomic.Int64
-	handle := func(ctx context.Context, rec *kgo.Record) error {
-		err := proc.Handle(ctx, rec)
-		if errors.Is(err, scoring.ErrPoison) {
-			poisoned.Add(1)
-		}
-		return err
-	}
-	cons := startConsumer(t, ctx, log, brokers, group, topic, handle)
-
-	// Positive signal: the poison record was reached and retried in place.
-	eventually(t, "poison event retried at least twice", func() bool {
-		cons.check(t)
-		return poisoned.Load() >= 2
-	})
+	cons := startConsumer(t, ctx, log, brokers, group, topic, proc.Handle, kafka.WithDeadLetterTopic(dlqTopic))
 
 	var list caseList
-	getJSON(t, backoffice.URL+"/v1/cases", &list)
-	if len(list.Cases) != 0 {
-		t.Errorf("cases behind a poison event were scored: %+v", list.Cases)
+	eventually(t, "the case behind the poison event opens", func() bool {
+		cons.check(t)
+		list = caseList{}
+		getJSON(t, backoffice.URL+"/v1/cases", &list)
+		return len(list.Cases) == 1
+	})
+	if c := list.Cases[0]; c.AccountID != "acc-behind" || c.Rule != rules.CardTestingName {
+		t.Errorf("case = %+v, want card_testing for acc-behind", c)
 	}
 	adm, err := kafka.NewAdmin(brokers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(adm.Close)
-	committed, err := adm.Committed(ctx, group, topic)
+	eventually(t, "all four records committed", func() bool {
+		n, err := adm.Committed(ctx, group, topic)
+		return err == nil && n == 4
+	})
+
+	dl := readFirst(t, brokers, dlqTopic)
+	if string(dl.Key) != "acc-poison" || !bytes.Equal(dl.Value, poison) {
+		t.Errorf("dead letter = key %q value %q", dl.Key, dl.Value)
+	}
+	hdr := map[string]string{}
+	for _, h := range dl.Headers {
+		hdr[h.Key] = string(h.Value)
+	}
+	if hdr[kafka.HeaderConsumerGroup] != group || hdr[kafka.HeaderSourceTopic] != topic || hdr[kafka.HeaderSourceOffset] != "0" ||
+		!strings.Contains(hdr[kafka.HeaderError], "poison payment event: unparseable") {
+		t.Errorf("dead-letter headers = %v", hdr)
+	}
+}
+
+// readFirst reads the first record of topic.
+func readFirst(t *testing.T, brokers []string, topic string) *kgo.Record {
+	t.Helper()
+	cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if committed != 0 {
-		t.Errorf("committed %d records, want 0: the poison event must not be committed", committed)
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for {
+		var first *kgo.Record
+		cl.PollFetches(ctx).EachRecord(func(r *kgo.Record) {
+			if first == nil {
+				first = r
+			}
+		})
+		if first != nil {
+			return first
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("no record on %s", topic)
+		}
 	}
 }
 

@@ -76,6 +76,9 @@ func run(log *slog.Logger) error {
 	if err := kafka.EnsureTopics(ctx, log, brokers, topicPartitions, paymentsTopic); err != nil {
 		return err
 	}
+	if err := kafka.EnsureDeadLetterTopic(ctx, log, brokers, kafka.TopicPaymentsDLQ); err != nil {
+		return err
+	}
 
 	// Dedupe records live as long as ingest's idempotency keys.
 	idempotencyTTL := config.Duration("IDEMPOTENCY_TTL", 24*time.Hour)
@@ -92,6 +95,7 @@ func run(log *slog.Logger) error {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	proc.Metrics = scoring.NewMetrics(reg)
+	consumerMetrics := kafka.NewConsumerMetrics(reg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
@@ -100,7 +104,8 @@ func run(log *slog.Logger) error {
 	go func() { errc <- httpserver.Run(ctx, addr, httpserver.Instrument(reg, mux)) }()
 	go func() {
 		log.Info("scorer consuming", "topic", paymentsTopic, "group", consumerGroup, "rules", ruleSet)
-		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proc.Handle)
+		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proc.Handle,
+			kafka.WithDeadLetterTopic(kafka.TopicPaymentsDLQ), kafka.WithMetrics(consumerMetrics))
 	}()
 	err = <-errc
 	stop()

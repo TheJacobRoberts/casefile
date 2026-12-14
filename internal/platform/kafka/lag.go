@@ -2,6 +2,7 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -35,6 +36,9 @@ type LagMonitor struct {
 	lag         *prometheus.GaugeVec
 	lastSuccess *prometheus.GaugeVec
 	pollsFailed *prometheus.CounterVec
+	sizeTopics  []string
+	size        *prometheus.GaugeVec
+	sizeFailed  *prometheus.CounterVec
 }
 
 // NewLagMonitor registers the lag metrics on reg and connects (lazily) to brokers.
@@ -66,6 +70,27 @@ func NewLagMonitor(reg prometheus.Registerer, brokers []string, topic string, gr
 	return m, nil
 }
 
+// WatchSize also exports how many records each of topics holds (end minus start
+// offset, summed over partitions) as kafka_topic_records{topic}. It is meant for
+// dead-letter topics: a non-zero value is the number of records waiting for a
+// person (it falls only when retention trims the topic). A topic that does not
+// exist makes Poll fail, so create it first. Call it before Run.
+func (m *LagMonitor) WatchSize(reg prometheus.Registerer, topics ...string) {
+	m.size = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "kafka_topic_records",
+		Help: "Records currently held by a watched topic (for the dead-letter topic: records awaiting inspection or replay).",
+	}, []string{"topic"})
+	m.sizeFailed = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "kafka_topic_size_poll_failures_total",
+		Help: "Polls of a watched topic's size that failed (broker unreachable, topic missing).",
+	}, []string{"topic"})
+	reg.MustRegister(m.size, m.sizeFailed)
+	for _, t := range topics {
+		m.sizeFailed.WithLabelValues(t)
+	}
+	m.sizeTopics = topics
+}
+
 // Close releases the Kafka connection.
 func (m *LagMonitor) Close() { m.client.Close() }
 
@@ -82,7 +107,39 @@ func (m *LagMonitor) Poll(ctx context.Context) error {
 			}
 		}
 	}
+	for _, t := range m.sizeTopics {
+		if err := m.pollSize(ctx, t); err != nil {
+			m.sizeFailed.WithLabelValues(t).Inc()
+			if first == nil {
+				first = fmt.Errorf("topic %s size: %w", t, err)
+			}
+		}
+	}
 	return first
+}
+
+func (m *LagMonitor) pollSize(ctx context.Context, topic string) error {
+	ends, err := m.adm.ListEndOffsets(ctx, topic)
+	if err != nil {
+		return fmt.Errorf("list end offsets: %w", err)
+	}
+	starts, err := m.adm.ListStartOffsets(ctx, topic)
+	if err != nil {
+		return fmt.Errorf("list start offsets: %w", err)
+	}
+	if err := errors.Join(ends.Error(), starts.Error()); err != nil {
+		return err
+	}
+	var n int64
+	ends.Each(func(end kadm.ListedOffset) {
+		from := int64(0)
+		if s, ok := starts.Lookup(topic, end.Partition); ok {
+			from = s.Offset
+		}
+		n += max(end.Offset-from, 0)
+	})
+	m.size.WithLabelValues(topic).Set(float64(n))
+	return nil
 }
 
 func (m *LagMonitor) poll(ctx context.Context, group string) error {

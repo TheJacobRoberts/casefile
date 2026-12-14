@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
+	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
@@ -72,8 +73,8 @@ func TestHandleReturnsPoisonForBadEvents(t *testing.T) {
 		{"empty", &kgo.Record{}},
 	}
 	for _, tt := range tests {
-		if err := p.Handle(context.Background(), tt.rec); !errors.Is(err, scoring.ErrPoison) {
-			t.Errorf("%s: err = %v, want ErrPoison", tt.name, err)
+		if err := p.Handle(context.Background(), tt.rec); !errors.Is(err, scoring.ErrPoison) || !errors.Is(err, kafka.ErrPoison) {
+			t.Errorf("%s: err = %v, want ErrPoison (and kafka.ErrPoison, so the consumer dead-letters it)", tt.name, err)
 		}
 	}
 }

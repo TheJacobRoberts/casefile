@@ -609,7 +609,7 @@
       "id": 16,
       "type": "timeseries",
       "title": "Scorer events/s by result",
-      "description": "scored, duplicate, poison (stuck on a bad record) or error (retrying).",
+      "description": "scored, duplicate, poison (malformed: dead-lettered once and skipped) or error (a dependency failed; the record is retried).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1250,6 +1250,104 @@
         "tooltip": {
           "mode": "multi"
         }
+      }
+    },
+    {
+      "id": 32,
+      "type": "row",
+      "title": "Dead letters",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 81
+      },
+      "panels": []
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Records dead-lettered (last 10m) by group",
+      "description": "Records a consumer group moved to payments.events.dlq because they can never be processed. Anything above 0 fires DeadLetteredRecords.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 82
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (group) (increase(kafka_consumer_dead_lettered_total[10m]))",
+          "legendFormat": "{{group}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "Dead-letter topic size (records)",
+      "description": "Records held by payments.events.dlq, waiting for inspection and replay. Replaying does not remove them and the topic has infinite retention, so this never falls.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 82
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (topic) (kafka_topic_records)",
+          "legendFormat": "{{topic}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
       }
     }
   ]

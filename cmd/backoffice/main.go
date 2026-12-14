@@ -61,6 +61,7 @@ func run(log *slog.Logger) error {
 	brokers := config.List("KAFKA_BROKERS", []string{"localhost:9092"})
 	paymentCap := config.Int("ACCOUNT_PAYMENT_CAP", casework.DefaultPaymentCap)
 	proj := casework.NewPaymentProjector(pool, log, reg, paymentCap)
+	consumerMetrics := kafka.NewConsumerMetrics(reg)
 
 	// The HTTP server and the consumer share the process and stop together: if
 	// either returns, the other is cancelled and awaited.
@@ -76,8 +77,13 @@ func run(log *slog.Logger) error {
 			errc <- err
 			return
 		}
+		if err := kafka.EnsureDeadLetterTopic(ctx, log, brokers, kafka.TopicPaymentsDLQ); err != nil {
+			errc <- err
+			return
+		}
 		log.Info("backoffice consuming", "topic", paymentsTopic, "group", consumerGroup)
-		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proj.Handle)
+		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proj.Handle,
+			kafka.WithDeadLetterTopic(kafka.TopicPaymentsDLQ), kafka.WithMetrics(consumerMetrics))
 	}()
 	err = <-errc
 	stop()

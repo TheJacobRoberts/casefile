@@ -2,7 +2,6 @@ package casework
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -17,16 +16,17 @@ import (
 
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 )
 
 // DefaultPaymentCap is how many recent payments are kept per account.
 const DefaultPaymentCap = 200
 
 // ErrPoison marks a payment event that can never be projected: it does not
-// parse or it fails validation. Handle returns it wrapped with the reason. The
-// consumer retries the record without committing, so a poison event stalls this
-// consumer until the dead-letter path exists (#20); it is never dropped.
-var ErrPoison = errors.New("poison payment event")
+// parse or it fails validation. Handle returns it wrapped with the reason. It
+// satisfies kafka.ErrPoison, so the consumer moves the record to
+// payments.events.dlq and commits its offset (it is never dropped).
+var ErrPoison = kafka.Poison("poison payment event")
 
 // PaymentProjector builds the backoffice's read model of payments.events: each
 // account's recent payments and the device-to-account links. It is the casework

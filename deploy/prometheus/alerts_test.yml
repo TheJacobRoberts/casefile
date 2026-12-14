@@ -226,17 +226,17 @@ tests:
         alertname: OutboxRowStuck
         exp_alerts: []
 
-  # A poison record is retried about once a second (15 per 15s sample here)
-  # and counted each time; healthy scored results and one transient error do
-  # not alert.
+  # Scorer errors (a failing dependency) are retried about once a second, 15 per
+  # 15s sample here. Healthy scored results, one transient error and a poison
+  # result (dead-lettered once, so a single increment) do not alert.
   - interval: 15s
     input_series:
       - series: 'scorer_events_processed_total{job="scorer",result="poison"}'
-        values: '0x8 0+15x40 600x60'
+        values: '0x8 1x112'
       - series: 'scorer_events_processed_total{job="scorer",result="scored"}'
         values: '0+50x120'
       - series: 'scorer_events_processed_total{job="scorer",result="error"}'
-        values: '0x20 1x100'
+        values: '0x20 1x20 1+15x40 601x40'
     alert_rule_test:
       - eval_time: 1m
         alertname: ScorerEventsFailing
@@ -244,16 +244,94 @@ tests:
       # One error blip at 5m (a single increment): never fires.
       - eval_time: 8m
         alertname: ScorerEventsFailing
+        exp_alerts: []
+      # Errors climb from 10m (15 per sample): firing after the 1m `for`.
+      - eval_time: 14m
+        alertname: ScorerEventsFailing
         exp_alerts:
           - exp_labels:
               severity: warning
               job: scorer
-              result: poison
+              result: error
             exp_annotations:
-              summary: "The scorer is failing to process events (poison)"
-              description: "The scorer recorded 120 poison results in 2 minutes. A stuck record is retried about once a second and counted each time, so a poison event keeps this firing until the record is skipped (it clears about 2 minutes after) or the dead-letter queue exists."
+              summary: "The scorer is failing to process events (error)"
+              description: "The scorer recorded 120 error results in 2 minutes: a dependency (Postgres, Redis) is failing and the scorer retries the record in place. A malformed event is not counted here: it is dead-lettered once and fires DeadLetteredRecords instead."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
-      # The poison record is skipped at 10m (counter stops): clears within ~2m.
-      - eval_time: 14m
+      # The dependency recovers at 20m (counter stops): clears within ~2m.
+      - eval_time: 25m
         alertname: ScorerEventsFailing
+        exp_alerts: []
+
+  # A record is dead-lettered by both groups at 5m: the alert fires at once for
+  # each group, stays for the 10m window, then clears. The series exist at 0
+  # from the start (Consume registers them), so the first increment counts. A
+  # group that never dead-letters stays quiet.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_dead_lettered_total{job="scorer",group="scorer",topic="payments.events"}'
+        values: '0x20 1x200'
+      - series: 'kafka_consumer_dead_lettered_total{job="backoffice",group="backoffice-account-context",topic="payments.events"}'
+        values: '0x20 1x200'
+      - series: 'kafka_consumer_dead_lettered_total{job="other",group="quiet",topic="payments.events"}'
+        values: '0x220'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DeadLetteredRecords
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DeadLetteredRecords
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: scorer
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Group scorer dead-lettered records from payments.events"
+              description: "Group scorer moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so they were skipped, not scored) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
+          - exp_labels:
+              severity: warning
+              job: backoffice
+              group: backoffice-account-context
+              topic: payments.events
+            exp_annotations:
+              summary: "Group backoffice-account-context dead-lettered records from payments.events"
+              description: "Group backoffice-account-context moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so they were skipped, not scored) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
+      # The window moves past the increment: resolved.
+      - eval_time: 25m
+        alertname: DeadLetteredRecords
+        exp_alerts: []
+
+  # A contract break: the scorer dead-letters 3 records per 15s sample from
+  # about 2m (every payment). The single-record warning fires at once; the
+  # critical burst alert fires once more than 10 are dead-lettered inside 5
+  # minutes. The projector's lone dead letter never reaches the burst alert.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_dead_lettered_total{job="scorer",group="scorer",topic="payments.events"}'
+        values: '0x8 0+3x20 60x80'
+      - series: 'kafka_consumer_dead_lettered_total{job="backoffice",group="backoffice-account-context",topic="payments.events"}'
+        values: '0x8 1x92'
+    alert_rule_test:
+      # Just starting (3 per sample from 2m15s): well under 10.
+      - eval_time: 2m15s
+        alertname: DeadLetterBurst
+        exp_alerts: []
+      # 15 by 3m30s: firing, for the scorer only (the projector has 1).
+      - eval_time: 3m30s
+        alertname: DeadLetterBurst
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Group scorer is dead-lettering payments.events in bulk"
+              description: "Group scorer dead-lettered 15 records from payments.events in 5 minutes. A few bad records are a one-off; this many means something is producing records the consumer cannot read (a contract or deploy change), so payments are not being scored or projected even though lag stays near 0."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md#a-burst-of-dead-letters
+      # The counter stops at 7m (60) and the 5m window moves past it: resolved.
+      - eval_time: 25m
+        alertname: DeadLetterBurst
         exp_alerts: []

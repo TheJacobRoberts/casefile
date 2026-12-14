@@ -23,6 +23,12 @@ const (
 // EnsureTopic creates the topic if it does not exist. It is safe to call from
 // every service at startup.
 func EnsureTopic(ctx context.Context, brokers []string, topic string, partitions int32) error {
+	return EnsureTopicWithConfig(ctx, brokers, topic, partitions, nil)
+}
+
+// EnsureTopicWithConfig is EnsureTopic with topic configs applied when it
+// creates the topic. An existing topic is left as it is, configs included.
+func EnsureTopicWithConfig(ctx context.Context, brokers []string, topic string, partitions int32, configs map[string]*string) error {
 	c, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {
 		return fmt.Errorf("create kafka client: %w", err)
@@ -30,7 +36,7 @@ func EnsureTopic(ctx context.Context, brokers []string, topic string, partitions
 	defer c.Close()
 
 	// replication factor -1 uses the broker default.
-	res, err := kadm.NewClient(c).CreateTopic(ctx, partitions, -1, nil, topic)
+	res, err := kadm.NewClient(c).CreateTopic(ctx, partitions, -1, configs, topic)
 	if err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
 		return fmt.Errorf("create topic %s: %w", topic, err)
 	}
@@ -52,14 +58,40 @@ const (
 // its broker). It returns the last error once the attempts are used up, or
 // ctx's error if ctx ends first.
 func EnsureTopics(ctx context.Context, log *slog.Logger, brokers []string, partitions int32, topics ...string) error {
+	return retryEnsure(ctx, log, func(tctx context.Context) error {
+		for _, topic := range topics {
+			if err := EnsureTopic(tctx, brokers, topic, partitions); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// DeadLetterTopicConfig keeps dead letters until a person deals with them: no
+// time or size limit. Records nobody replays must not be deleted silently by
+// the broker's default retention. The cost is that the topic only grows;
+// trimming it is a deliberate, manual act (see docs/runbooks/dead-letter-queue.md).
+func DeadLetterTopicConfig() map[string]*string {
+	minusOne := "-1"
+	return map[string]*string{"retention.ms": &minusOne, "retention.bytes": &minusOne}
+}
+
+// EnsureDeadLetterTopic is EnsureTopics for one single-partition dead-letter
+// topic created with infinite retention. A topic that already exists keeps its
+// settings: change those by hand (the runbook has the command).
+func EnsureDeadLetterTopic(ctx context.Context, log *slog.Logger, brokers []string, topic string) error {
+	return retryEnsure(ctx, log, func(tctx context.Context) error {
+		return EnsureTopicWithConfig(tctx, brokers, topic, 1, DeadLetterTopicConfig())
+	})
+}
+
+// retryEnsure runs ensure until it succeeds, with the startup retry policy.
+func retryEnsure(ctx context.Context, log *slog.Logger, ensure func(context.Context) error) error {
 	var err error
 	for attempt := 1; attempt <= ensureAttempts; attempt++ {
 		tctx, cancel := context.WithTimeout(ctx, ensureTimeout)
-		for _, topic := range topics {
-			if err = EnsureTopic(tctx, brokers, topic, partitions); err != nil {
-				break
-			}
-		}
+		err = ensure(tctx)
 		cancel()
 		if err == nil {
 			return nil

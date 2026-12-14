@@ -21,6 +21,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
+	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
@@ -130,8 +131,8 @@ func TestPaymentProjectorRejectsPoisonEvents(t *testing.T) {
 		"garbage":        {Value: []byte("\xff\xff not protobuf")},
 		"missing fields": record(t, bad),
 	} {
-		if err := proj.Handle(context.Background(), rec); !errors.Is(err, casework.ErrPoison) {
-			t.Errorf("%s: err = %v, want ErrPoison", name, err)
+		if err := proj.Handle(context.Background(), rec); !errors.Is(err, casework.ErrPoison) || !errors.Is(err, kafka.ErrPoison) {
+			t.Errorf("%s: err = %v, want ErrPoison (and kafka.ErrPoison, so the consumer dead-letters it)", name, err)
 		}
 	}
 }

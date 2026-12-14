@@ -59,6 +59,11 @@ func run(log *slog.Logger) error {
 	if err := kafka.EnsureTopics(ctx, log, brokers, topicPartitions, kafka.TopicCasesEvents, kafka.TopicActionsEvents); err != nil {
 		return err
 	}
+	// The dead-letter topic is created here too so its size can be reported
+	// before any consumer has dead-lettered anything.
+	if err := kafka.EnsureDeadLetterTopic(ctx, log, brokers, kafka.TopicPaymentsDLQ); err != nil {
+		return err
+	}
 	// The producer has no default topic: every row names its own.
 	prod, err := kafka.NewProducer(brokers, "", config.Duration("PUBLISH_TIMEOUT", 5*time.Second))
 	if err != nil {
@@ -80,6 +85,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer lag.Close()
+	lag.WatchSize(reg, kafka.TopicPaymentsDLQ)
 	go lag.Run(ctx, log, config.Duration("LAG_POLL_INTERVAL", 5*time.Second))
 
 	mux := http.NewServeMux()

@@ -3,7 +3,6 @@ package e2e_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -207,19 +206,23 @@ func TestAccountContextSharedDeviceRing(t *testing.T) {
 	}
 }
 
-// A malformed event stalls the backoffice consumer too, and is never committed.
-func TestAccountConsumerStallsOnPoisonEvent(t *testing.T) {
+// A malformed event is dead-lettered by the backoffice consumer too: it is
+// committed and the payment behind it is projected.
+func TestAccountConsumerDeadLettersPoisonEvent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test needs Docker")
 	}
 	brokers := testsupport.Redpanda(t)
 	topic := testsupport.Topic(baseTopic)
+	dlqTopic := testsupport.Topic(kafka.TopicPaymentsDLQ)
 	pool := testsupport.Postgres(t)
 	log := logging.New(io.Discard, "test")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	if err := kafka.EnsureTopic(ctx, brokers, topic, 1); err != nil {
-		t.Fatal(err)
+	for _, tp := range []string{topic, dlqTopic} {
+		if err := kafka.EnsureTopic(ctx, brokers, tp, 1); err != nil {
+			t.Fatal(err)
+		}
 	}
 	prod, err := kafka.NewProducer(brokers, topic, 5*time.Second)
 	if err != nil {
@@ -236,37 +239,34 @@ func TestAccountConsumerStallsOnPoisonEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prod.Publish(ctx, []byte("acc-poison"), ev); err != nil {
+	if err := prod.Publish(ctx, []byte("acc-behind"), ev); err != nil {
 		t.Fatal(err)
 	}
 
 	proj := casework.NewPaymentProjector(pool, log, prometheus.NewRegistry(), 0)
 	group := testsupport.Group("backoffice-poison")
-	var poisoned atomic.Int64
-	cons := startConsumer(t, ctx, log, brokers, group, topic, func(ctx context.Context, rec *kgo.Record) error {
-		err := proj.Handle(ctx, rec)
-		if errors.Is(err, casework.ErrPoison) {
-			poisoned.Add(1)
-		}
-		return err
-	})
-	eventually(t, "poison event retried at least twice", func() bool {
+	cons := startConsumer(t, ctx, log, brokers, group, topic, proj.Handle, kafka.WithDeadLetterTopic(dlqTopic))
+	store := casework.NewPostgresStore(pool)
+	eventually(t, "the payment behind the poison event is projected", func() bool {
 		cons.check(t)
-		return poisoned.Load() >= 2
+		got, err := store.ForAccount(ctx, "acc-behind", 10)
+		return err == nil && len(got.Payments) == 1
 	})
-	got, err := casework.NewPostgresStore(pool).ForAccount(ctx, "acc-behind", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Payments) != 0 {
-		t.Errorf("a payment behind the poison event was projected: %+v", got.Payments)
-	}
 	adm, err := kafka.NewAdmin(brokers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(adm.Close)
-	if committed, err := adm.Committed(ctx, group, topic); err != nil || committed != 0 {
-		t.Errorf("committed = %d, %v; want 0: the poison event must not be committed", committed, err)
+	eventually(t, "both records committed", func() bool {
+		n, err := adm.Committed(ctx, group, topic)
+		return err == nil && n == 2
+	})
+	dl := readFirst(t, brokers, dlqTopic)
+	hdr := map[string]string{}
+	for _, h := range dl.Headers {
+		hdr[h.Key] = string(h.Value)
+	}
+	if string(dl.Key) != "acc-poison" || hdr[kafka.HeaderConsumerGroup] != group || hdr[kafka.HeaderSourceOffset] != "0" {
+		t.Errorf("dead letter = key %q headers %v", dl.Key, hdr)
 	}
 }

@@ -10,7 +10,10 @@
 #   ConsumerLagAbsent    a watched group has no lag series, for 2m (per group)
 #   TargetDown           up == 0, for 1m
 #   OutboxRowStuck       oldest unpublished outbox row older than 60s, for 1m
-#   ScorerEventsFailing  more than 5 scorer poison or error results in 2m, for 1m
+#   ScorerEventsFailing  more than 5 scorer error results (a failing dependency) in 2m, for 1m
+#   DeadLetteredRecords  any record dead-lettered in the last 10m (no "for": fires at once)
+#   DeadLetterBurst      more than 10 records dead-lettered by one group in 5m, critical (no "for"):
+#                        a contract break dead-letters every payment, scoring stops, and lag stays 0
 #
 # Healthy lag is a few records (seed background is 5 events/s, the scorer
 # keeps up), so 100 is far above normal and a stalled scorer crosses it in
@@ -51,14 +54,41 @@ groups:
 
       - alert: ScorerEventsFailing
         expr: |
-          increase(scorer_events_processed_total{result=~"poison|error"}[2m]) > 5
+          increase(scorer_events_processed_total{result="error"}[2m]) > 5
         for: 1m
         labels:
           severity: warning
         annotations:
           summary: "The scorer is failing to process events ({{ $labels.result }})"
-          description: "The scorer recorded {{ $value | printf \"%.0f\" }} {{ $labels.result }} results in 2 minutes. A stuck record is retried about once a second and counted each time, so a poison event keeps this firing until the record is skipped (it clears about 2 minutes after) or the dead-letter queue exists."
+          description: "The scorer recorded {{ $value | printf \"%.0f\" }} {{ $labels.result }} results in 2 minutes: a dependency (Postgres, Redis) is failing and the scorer retries the record in place. A malformed event is not counted here: it is dead-lettered once and fires DeadLetteredRecords instead."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+
+  - name: dead-letter
+    rules:
+      - alert: DeadLetteredRecords
+        expr: |
+          increase(kafka_consumer_dead_lettered_total[10m]) > 0
+        # "for: 0s" on purpose: a dead letter is a discrete event, and the
+        # 10m window is what keeps the alert visible after it.
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Group {{ $labels.group }} dead-lettered records from {{ $labels.topic }}"
+          description: "Group {{ $labels.group }} moved {{ $value | printf \"%.0f\" }} record(s) from {{ $labels.topic }} to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so they were skipped, not scored) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
+
+      - alert: DeadLetterBurst
+        expr: |
+          sum by (group, topic) (increase(kafka_consumer_dead_lettered_total[5m])) > 10
+        # "for: 0s" on purpose, as above: a burst this size is already an outage.
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Group {{ $labels.group }} is dead-lettering {{ $labels.topic }} in bulk"
+          description: "Group {{ $labels.group }} dead-lettered {{ $value | printf \"%.0f\" }} records from {{ $labels.topic }} in 5 minutes. A few bad records are a one-off; this many means something is producing records the consumer cannot read (a contract or deploy change), so payments are not being scored or projected even though lag stays near 0."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md#a-burst-of-dead-letters
 
   - name: lag-reporting
     rules:

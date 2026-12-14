@@ -2,7 +2,6 @@ package scoring
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
+	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 )
 
@@ -53,9 +53,9 @@ type CaseOpener interface {
 
 // ErrPoison marks an event that can never be scored: it does not parse or it
 // fails validation. Handle returns it wrapped with the reason. The consumer
-// retries the record without committing, so a poison event stalls consumption
-// until the dead-letter path exists; it is never dropped.
-var ErrPoison = errors.New("poison payment event")
+// does not retry it: it satisfies kafka.ErrPoison, so the consumer moves the
+// record to payments.events.dlq and commits its offset (it is never dropped).
+var ErrPoison = kafka.Poison("poison payment event")
 
 // Processor scores payment events against every rule.
 type Processor struct {

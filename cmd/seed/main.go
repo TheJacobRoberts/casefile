@@ -42,7 +42,7 @@ func run() error {
 		rate          = fs.Float64("rate", 5, "background payments per second")
 		duration      = fs.Duration("duration", 0, "send background traffic for this long, e.g. 30s; 0 sends none")
 		scenario      = fs.String("scenario", "", "named scenario to replay: "+strings.Join(seed.Names(), ", "))
-		malformed     = fs.Bool("malformed-event", false, "DESTRUCTIVE: publish one malformed event to payments.events; stalls the scorer (see warning)")
+		malformed     = fs.Bool("malformed-event", false, "publish one malformed event to payments.events; both consumers dead-letter it (see warning)")
 		brokers       = fs.String("brokers", strings.Join(config.List("KAFKA_BROKERS", []string{"localhost:9092"}), ","), "Kafka brokers, only for -malformed-event (env KAFKA_BROKERS)")
 		wait          = fs.Duration("wait", 30*time.Second, "how long a scenario waits for its case to appear")
 	)

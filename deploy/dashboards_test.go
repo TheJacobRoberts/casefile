@@ -111,11 +111,13 @@ func registeredMetrics(t *testing.T) *catalogue {
 	// scorer
 	reg = fresh()
 	scoring.NewMetrics(reg)
+	kafka.NewConsumerMetrics(reg)
 	httpserver.Instrument(reg, http.NewServeMux())
 
 	// backoffice
 	reg = fresh()
 	casework.NewPaymentProjector(nil, log, reg, 0)
+	kafka.NewConsumerMetrics(reg)
 	httpserver.Instrument(reg, casework.NewPostgresHandlerWithCap(nil, log, reg, 0))
 
 	// outbox-relay (also runs the consumer lag monitor)
@@ -125,6 +127,7 @@ func registeredMetrics(t *testing.T) *catalogue {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lag.WatchSize(reg, "payments.events.dlq")
 	lag.Close()
 	httpserver.Instrument(reg, http.NewServeMux())
 	return cat
