@@ -124,8 +124,15 @@ func TestExecutedFreezeReachesActionsEventsOnce(t *testing.T) {
 		ev.GetRequestedBy() != "analyst-1" || ev.GetApprovedBy() != "lead-1" || ev.GetTenantId() != tenant.NorthwindPay {
 		t.Errorf("event = %v", &ev)
 	}
-	if at := ev.GetExecutedAt().AsTime(); time.Since(at) > time.Minute || time.Since(at) < -time.Minute {
-		t.Errorf("executed_at = %v, want about now", at)
+	// executed_at is stamped by the database's clock, which in a container can
+	// drift from the host's (after the host sleeps, for one), so compare it with
+	// the database's own now() and not time.Now().
+	var dbNow time.Time
+	if err := pool.QueryRow(ctx, "SELECT now()").Scan(&dbNow); err != nil {
+		t.Fatal(err)
+	}
+	if d := dbNow.Sub(ev.GetExecutedAt().AsTime()); d > time.Minute || d < -time.Minute {
+		t.Errorf("executed_at = %v, want within a minute of the database's now() %v", ev.GetExecutedAt().AsTime(), dbNow)
 	}
 
 	eventually(t, "outbox drained", func() bool {

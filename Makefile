@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test web-install web-dev web-test web-typecheck web-build verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test web-install web-dev web-test web-typecheck web-build verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -9,6 +9,9 @@ up: ## Start the full stack with Docker Compose
 
 down: ## Stop the Compose stack and remove its volumes
 	docker compose down --volumes --remove-orphans
+
+demo: ## Start the stack, play the card-testing story and the other scenarios, and print what to look at
+	bash scripts/demo.sh
 
 seed-card-testing: ## Replay the card-testing scenario against the Compose stack (make up first)
 	go run ./cmd/seed -scenario card-testing

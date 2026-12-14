@@ -129,8 +129,14 @@ func TestCardTestingCaseReachesCasesEventsOnce(t *testing.T) {
 		ev.GetRule() != rules.CardTestingName || ev.GetScore() != 60 || ev.GetTenantId() != tenant.NorthwindPay {
 		t.Errorf("event = %v, want case-created for %s (card_testing, seed-cardtest-test, score 60)", &ev, theCase.ID)
 	}
-	if at := ev.GetOccurredAt().AsTime(); time.Since(at) > time.Minute || time.Since(at) < -time.Minute {
-		t.Errorf("occurred_at = %v, want about now", at)
+	// occurred_at is the case's created_at, stamped by the database's clock, which
+	// in a container can drift from the host's: compare with the database's now().
+	var dbNow time.Time
+	if err := pool.QueryRow(ctx, "SELECT now()").Scan(&dbNow); err != nil {
+		t.Fatal(err)
+	}
+	if d := dbNow.Sub(ev.GetOccurredAt().AsTime()); d > time.Minute || d < -time.Minute {
+		t.Errorf("occurred_at = %v, want within a minute of the database's now() %v", ev.GetOccurredAt().AsTime(), dbNow)
 	}
 
 	// A further hit is absorbed into the open case: the scorer handles it, the
