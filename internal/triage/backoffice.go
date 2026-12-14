@@ -34,6 +34,9 @@ type API interface {
 	WriteRecommendation(ctx context.Context, caseID string, r Recommendation) (created bool, err error)
 	// RecordToolCall asks the backoffice to audit a tool call as an agent entry.
 	RecordToolCall(ctx context.Context, caseID string, c ToolCallRecord) error
+	// RecordGuardrail asks the backoffice to audit a guardrail outcome (a retry, an
+	// invalid answer, a hit limit, a forced manual triage) as an agent entry.
+	RecordGuardrail(ctx context.Context, caseID string, g GuardrailRecord) error
 }
 
 // Recommendation is the agent's advice, as sent to and returned by the backoffice.
@@ -61,7 +64,53 @@ type ToolCallRecord struct {
 	IsError       bool            `json:"is_error"`
 	Model         string          `json:"model"`
 	PromptVersion string          `json:"prompt_version"`
+	// ToolCallID is the model's ID for the call; also sent as X-Tool-Call-Id.
+	ToolCallID string `json:"tool_call_id,omitempty"`
 }
+
+// GuardrailRecord is one guardrail outcome the agent reports. Event is one of
+// invalid_output, unknown_evidence, retry, limit_exceeded, manual_triage and
+// tool_refused; Detail is a JSON object.
+type GuardrailRecord struct {
+	Event         string          `json:"event"`
+	Detail        json.RawMessage `json:"detail"`
+	Model         string          `json:"model"`
+	PromptVersion string          `json:"prompt_version"`
+}
+
+// Correlation is what the client sends on every request as headers, so the
+// backoffice's request audit entry can be joined to the agent's own entries.
+type Correlation struct {
+	ToolCallID    string
+	Model         string
+	PromptVersion string
+}
+
+type correlationKey struct{}
+
+// WithCorrelation returns ctx whose Client requests carry c. A field left empty
+// keeps the value from an earlier WithCorrelation on ctx.
+func WithCorrelation(ctx context.Context, c Correlation) context.Context {
+	prev, _ := ctx.Value(correlationKey{}).(Correlation)
+	if c.ToolCallID == "" {
+		c.ToolCallID = prev.ToolCallID
+	}
+	if c.Model == "" {
+		c.Model = prev.Model
+	}
+	if c.PromptVersion == "" {
+		c.PromptVersion = prev.PromptVersion
+	}
+	return context.WithValue(ctx, correlationKey{}, c)
+}
+
+// Header names of the correlation headers; the backoffice (internal/casework)
+// records them.
+const (
+	headerToolCallID    = "X-Tool-Call-Id"
+	headerModel         = "X-Agent-Model"
+	headerPromptVersion = "X-Agent-Prompt-Version"
+)
 
 // HTTPError is a non-2xx answer from the backoffice.
 type HTTPError struct {
@@ -127,6 +176,13 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (int, []
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c, ok := ctx.Value(correlationKey{}).(Correlation); ok {
+		for h, v := range map[string]string{headerToolCallID: c.ToolCallID, headerModel: c.Model, headerPromptVersion: c.PromptVersion} {
+			if v != "" {
+				req.Header.Set(h, v)
+			}
+		}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -203,5 +259,11 @@ func (c *Client) WriteRecommendation(ctx context.Context, id string, r Recommend
 // RecordToolCall implements API.
 func (c *Client) RecordToolCall(ctx context.Context, id string, call ToolCallRecord) error {
 	_, _, err := c.call(ctx, http.MethodPost, "/v1/cases/"+url.PathEscape(id)+"/tool-calls", call)
+	return err
+}
+
+// RecordGuardrail implements API.
+func (c *Client) RecordGuardrail(ctx context.Context, id string, g GuardrailRecord) error {
+	_, _, err := c.call(ctx, http.MethodPost, "/v1/cases/"+url.PathEscape(id)+"/guardrail-events", g)
 	return err
 }

@@ -164,7 +164,9 @@ func TestCaseCreatedEventLeadsToOneRecommendation(t *testing.T) {
 	}
 	summarize := func() (tools []string, written int) {
 		for _, e := range auditEntries() {
-			if e.ActorKind != "agent" || e.Target != "case:"+caseID {
+			// agent.request entries (the backoffice's record of each request) have a
+			// request target when the path names no case, like the similar-cases list.
+			if e.ActorKind != "agent" || (e.Target != "case:"+caseID && e.Action != "agent.request") {
 				t.Errorf("unexpected agent entry %+v", e)
 			}
 			switch e.Action {

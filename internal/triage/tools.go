@@ -31,6 +31,83 @@ const (
 // which aborts the run.
 var errToolInput = errors.New("invalid tool input")
 
+// Evidence is one citable thing in a tool result. Every tool result carries an
+// "evidence" array of these, built by the tool from the data it read (never from
+// the model), and a recommendation may cite only the IDs in the evidence arrays
+// of its own run's tool results. The IDs are:
+//
+//	case            the case ID (a UUID)
+//	timeline_event  "timeline:<n>" for a timeline event, n being its "id" in the
+//	                case's events (prefixed because bare numbers are ambiguous)
+//	account         the case account's ID
+//	payment         a payment's event_id
+//	device          a device_id
+//	linked_account  another account that paid from one of the devices
+//	similar_case    the ID of a case from get_similar_cases
+//
+// Account, device and linked-account IDs come from the payment events, so they
+// are client-supplied text: citable, but never instructions.
+type Evidence struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+// Evidence types.
+const (
+	EvidenceCase          = "case"
+	EvidenceTimelineEvent = "timeline_event"
+	EvidenceAccount       = "account"
+	EvidencePayment       = "payment"
+	EvidenceDevice        = "device"
+	EvidenceLinkedAccount = "linked_account"
+	EvidenceSimilarCase   = "similar_case"
+)
+
+// EvidenceFromResult returns the evidence a tool result offers: its "evidence"
+// array, or nothing if the output has none or is not a JSON object. Pure; the
+// agent and the evals use it to build the set of citable IDs.
+func EvidenceFromResult(output json.RawMessage) []Evidence {
+	var r struct {
+		Evidence []Evidence `json:"evidence"`
+	}
+	if json.Unmarshal(output, &r) != nil {
+		return nil
+	}
+	out := r.Evidence[:0:0]
+	for _, e := range r.Evidence {
+		if e.ID != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// evidenceOf builds an evidence list of one type from the string field of each
+// object in array (an absent or malformed array gives none). entries already in
+// seen (same type and id) are skipped.
+func evidenceOf(typ string, array json.RawMessage, field string, seen map[string]bool) []Evidence {
+	var items []map[string]json.RawMessage
+	if json.Unmarshal(array, &items) != nil {
+		return nil
+	}
+	var out []Evidence
+	for _, it := range items {
+		var id string
+		if json.Unmarshal(it[field], &id) == nil {
+			out = appendEvidence(out, seen, typ, id)
+		}
+	}
+	return out
+}
+
+func appendEvidence(out []Evidence, seen map[string]bool, typ, id string) []Evidence {
+	if k := typ + "\x00" + id; id == "" || seen[k] {
+		return out
+	}
+	seen[typ+"\x00"+id] = true
+	return append(out, Evidence{ID: id, Type: typ})
+}
+
 // toolInput is the input every tool takes.
 type toolInput struct {
 	CaseID string `json:"case_id"`
@@ -48,13 +125,13 @@ func Tools() []ToolDef {
 	}
 	return []ToolDef{
 		{Name: ToolGetCase, InputSchema: schema(false),
-			Description: "Read the case: its rule, score, status, assignee and timeline of events (rule hits, comments, actions). Read-only."},
+			Description: "Read the case: its rule, score, status, assignee and timeline of events (rule hits, comments, actions). Read-only. Its evidence array lists the IDs you may cite."},
 		{Name: ToolGetAccountHistory, InputSchema: schema(true),
-			Description: "Read the case account's status and its most recent payments, newest first, each with an event_id. Read-only."},
+			Description: "Read the case account's status and its most recent payments, newest first, each with an event_id. Read-only. Its evidence array lists the IDs you may cite."},
 		{Name: ToolGetDeviceGraph, InputSchema: schema(false),
-			Description: "Read the devices the case account has paid from and the other accounts that paid from the same devices. Read-only."},
+			Description: "Read the devices the case account has paid from and the other accounts that paid from the same devices. Read-only. Its evidence array lists the IDs you may cite."},
 		{Name: ToolGetSimilarCases, InputSchema: schema(true),
-			Description: "Read other cases opened by the same rule, with their status and resolution (fraud or legitimate) when closed. Read-only."},
+			Description: "Read other cases opened by the same rule, with their status and resolution (fraud or legitimate) when closed. Read-only. Its evidence array lists the IDs you may cite."},
 	}
 }
 
@@ -113,7 +190,32 @@ func getCase(ctx context.Context, api API, id string) (json.RawMessage, error) {
 	if err := json.Unmarshal(tl, &events); err != nil {
 		return nil, fmt.Errorf("decode timeline: %w", err)
 	}
-	return json.Marshal(map[string]json.RawMessage{"case": c, "timeline": events.Events})
+	var cv caseView
+	if err := json.Unmarshal(c, &cv); err != nil {
+		return nil, fmt.Errorf("decode case: %w", err)
+	}
+	seen := map[string]bool{}
+	ev := appendEvidence(nil, seen, EvidenceCase, cv.ID)
+	var items []struct {
+		ID json.Number `json:"id"`
+	}
+	if json.Unmarshal(events.Events, &items) == nil {
+		for _, it := range items {
+			if it.ID != "" {
+				ev = appendEvidence(ev, seen, EvidenceTimelineEvent, "timeline:"+it.ID.String())
+			}
+		}
+	}
+	return marshalWithEvidence(map[string]any{"case": c, "timeline": events.Events}, ev)
+}
+
+// marshalWithEvidence encodes a tool's result with its evidence array.
+func marshalWithEvidence(result map[string]any, ev []Evidence) (json.RawMessage, error) {
+	if ev == nil {
+		ev = []Evidence{}
+	}
+	result["evidence"] = ev
+	return json.Marshal(result)
 }
 
 // accountView is the part of the account context a tool passes on.
@@ -134,7 +236,10 @@ func accountHistory(ctx context.Context, api API, id string, limit int) (json.Ra
 	if err := json.Unmarshal(b, &a); err != nil {
 		return nil, fmt.Errorf("decode account: %w", err)
 	}
-	return json.Marshal(map[string]any{"account_id": a.AccountID, "status": a.Status, "payments": a.Payments})
+	seen := map[string]bool{}
+	ev := appendEvidence(nil, seen, EvidenceAccount, a.AccountID)
+	ev = append(ev, evidenceOf(EvidencePayment, a.Payments, "event_id", seen)...)
+	return marshalWithEvidence(map[string]any{"account_id": a.AccountID, "status": a.Status, "payments": a.Payments}, ev)
 }
 
 func deviceGraph(ctx context.Context, api API, id string) (json.RawMessage, error) {
@@ -147,7 +252,11 @@ func deviceGraph(ctx context.Context, api API, id string) (json.RawMessage, erro
 	if err := json.Unmarshal(b, &a); err != nil {
 		return nil, fmt.Errorf("decode account: %w", err)
 	}
-	return json.Marshal(map[string]any{"account_id": a.AccountID, "devices": a.Devices, "linked_accounts": a.LinkedAccounts})
+	seen := map[string]bool{}
+	ev := appendEvidence(nil, seen, EvidenceAccount, a.AccountID)
+	ev = append(ev, evidenceOf(EvidenceDevice, a.Devices, "device_id", seen)...)
+	ev = append(ev, evidenceOf(EvidenceLinkedAccount, a.LinkedAccounts, "account_id", seen)...)
+	return marshalWithEvidence(map[string]any{"account_id": a.AccountID, "devices": a.Devices, "linked_accounts": a.LinkedAccounts}, ev)
 }
 
 // caseView is the part of a case a tool reads.
@@ -202,5 +311,10 @@ func similarCases(ctx context.Context, api API, id string, limit int) (json.RawM
 	}
 	add(true)
 	add(false)
-	return json.Marshal(map[string]any{"rule": self.Rule, "similar_cases": out})
+	seen := map[string]bool{}
+	var ev []Evidence
+	for _, c := range out {
+		ev = appendEvidence(ev, seen, EvidenceSimilarCase, c.ID)
+	}
+	return marshalWithEvidence(map[string]any{"rule": self.Rule, "similar_cases": out}, ev)
 }

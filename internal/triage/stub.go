@@ -98,7 +98,7 @@ func stubAnswer(info CaseInfo, results map[string]string) (string, error) {
 		}
 	}
 
-	ans := finalAnswer{Verdict: VerdictFraud}
+	ans := Answer{Verdict: VerdictFraud}
 	conf := float64(c.Case.Score) / 100
 	switch c.Case.Rule {
 	case "card_testing":
@@ -135,6 +135,61 @@ func stubAnswer(info CaseInfo, results map[string]string) (string, error) {
 	ans.EvidenceIDs = slices.Compact(evidence)
 	b, err := json.Marshal(ans)
 	return string(b), err
+}
+
+// Misbehaviour modes of MisbehavingStub.
+const (
+	// ModeInvalid answers in prose, never JSON: a schema failure, twice.
+	ModeInvalid = "invalid"
+	// ModeUnknownEvidence answers validly but cites an ID no tool returned.
+	ModeUnknownEvidence = "unknown-evidence"
+	// ModeLoop calls get_case forever, until the tool-call cap.
+	ModeLoop = "loop"
+	// ModeHang blocks in Generate until its context ends: the case timeout.
+	ModeHang = "hang"
+)
+
+// MisbehavingStub is the stub with one fault, for showing each guardrail live
+// (TRIAGE_MODEL=stub-invalid, stub-unknown-evidence, stub-loop, stub-hang). It is
+// deterministic and never calls a live API.
+type MisbehavingStub struct{ Mode string }
+
+// Name implements Model.
+func (m MisbehavingStub) Name() string { return "stub-" + m.Mode }
+
+// Generate implements Model.
+func (m MisbehavingStub) Generate(ctx context.Context, req Request) (Response, error) {
+	switch m.Mode {
+	case ModeHang:
+		<-ctx.Done()
+		return Response{}, ctx.Err()
+	case ModeLoop:
+		var info CaseInfo
+		if len(req.Messages) == 0 || json.Unmarshal([]byte(req.Messages[0].Text), &info) != nil {
+			return Response{}, errors.New("stub model: first message must be the case info JSON")
+		}
+		input, _ := json.Marshal(map[string]string{"case_id": info.CaseID})
+		return Response{ToolCalls: []ToolCall{{ID: fmt.Sprintf("loop-%d", len(req.Messages)), Name: ToolGetCase, Input: input}}, Usage: Usage{InputTokens: 100, OutputTokens: 10}}, nil
+	}
+	resp, err := StubModel{}.Generate(ctx, req)
+	if err != nil || len(resp.ToolCalls) > 0 {
+		return resp, err
+	}
+	switch m.Mode {
+	case ModeInvalid:
+		resp.Text = "This looks like fraud to me."
+	case ModeUnknownEvidence:
+		var ans Answer
+		if err := json.Unmarshal([]byte(resp.Text), &ans); err != nil {
+			return Response{}, err
+		}
+		ans.EvidenceIDs = append(ans.EvidenceIDs, "evidence-that-does-not-exist")
+		b, _ := json.Marshal(ans)
+		resp.Text = string(b)
+	default:
+		return Response{}, fmt.Errorf("stub model: unknown mode %q", m.Mode)
+	}
+	return resp, nil
 }
 
 // ScriptedModel plays back fixed responses, one per Generate call, and records
@@ -175,4 +230,5 @@ func (s *ScriptedModel) Requests() []Request {
 }
 
 var _ Model = StubModel{}
+var _ Model = MisbehavingStub{}
 var _ Model = (*ScriptedModel)(nil)

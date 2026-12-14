@@ -267,6 +267,8 @@ type Deps struct {
 	Auth     Authenticator
 	Profiles ProfileReader
 	Denials  DenialRecorder
+	// Requests audits requests made with an agent credential; nil audits none.
+	Requests AgentRequestRecorder
 	Log      *slog.Logger
 	Registry metrics.Registry
 	// MaxPayments is the per-account payment cap the consumer keeps; the account
@@ -286,7 +288,7 @@ func NewPostgresHandlerWithCap(pool *pgxpool.Pool, log *slog.Logger, reg metrics
 	store := NewPostgresStore(pool)
 	// Registered with the handler so every backoffice process exports it.
 	reg.MustRegister(NewOpenCasesCollector(pool, log))
-	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Recs: store, Auth: identity.NewStore(pool), Profiles: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
+	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Recs: store, Auth: identity.NewStore(pool), Profiles: identity.NewStore(pool), Denials: store, Requests: store, Log: log, Registry: reg, MaxPayments: maxPayments})
 }
 
 type api struct {
@@ -313,6 +315,7 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("GET /v1/cases/{id}/recommendation", a.authenticated(authz.OpViewCase, a.getRecommendation))
 	mux.HandleFunc("POST /v1/cases/{id}/recommendation", a.authenticated("", a.postRecommendation))
 	mux.HandleFunc("POST /v1/cases/{id}/tool-calls", a.authenticated("", a.postToolCall))
+	mux.HandleFunc("POST /v1/cases/{id}/guardrail-events", a.authenticated("", a.postGuardrail))
 	mux.HandleFunc("GET /v1/actions", a.authenticated(authz.OpViewCase, a.listActions))
 	mux.HandleFunc("POST /v1/actions/{id}/approve", a.authenticated("", a.postApprove))
 	mux.HandleFunc("POST /v1/actions/{id}/reject", a.authenticated("", a.postReject))
@@ -344,17 +347,35 @@ func (a *api) authenticated(op authz.Operation, next func(http.ResponseWriter, *
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		if op != "" {
-			target := ""
-			if id := r.PathValue("id"); id != "" {
-				target = audit.CaseTarget(id)
+		serve := func(w http.ResponseWriter) {
+			if op != "" {
+				target := ""
+				if id := r.PathValue("id"); id != "" {
+					target = audit.CaseTarget(id)
+				}
+				if d := authz.Check(actor, op, authz.Target{}); !d.Allowed {
+					a.denied(w, r, actor, op, target, d.Reason)
+					return
+				}
 			}
-			if d := authz.Check(actor, op, authz.Target{}); !d.Allowed {
-				a.denied(w, r, actor, op, target, d.Reason)
-				return
-			}
+			next(w, r, actor)
 		}
-		next(w, r, actor)
+		if actor.Kind != authz.KindAgent || a.Requests == nil {
+			serve(w)
+			return
+		}
+		// Every request made with an agent credential is audited, whatever the
+		// route and the outcome (a refusal included), so a tool call cannot be left
+		// unreported and an off-tool read leaves a trace. The response is held
+		// until the entry is written: if it cannot be, the agent gets a 500.
+		held := newBufferedResponse()
+		serve(held)
+		if err := a.Requests.RecordAgentRequest(r.Context(), actor, agentRequest(r, held)); err != nil {
+			a.log().ErrorContext(r.Context(), "audit agent request", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		held.flush(w)
 	}
 }
 

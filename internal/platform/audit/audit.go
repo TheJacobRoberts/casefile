@@ -42,6 +42,14 @@ const (
 	// and prompt version in After).
 	ActionRecommendationWritten = "recommendation.written"
 	ActionAgentToolCalled       = "agent.tool_called"
+
+	// ActionAgentRequest is one HTTP request made with an agent credential,
+	// written by the backoffice itself (method, path, status, response size and
+	// hash, and the correlation headers the agent sent). ActionAgentGuardrailPrefix
+	// plus an event name (retry, invalid_output, unknown_evidence, limit_exceeded,
+	// manual_triage, tool_refused) is a guardrail outcome the agent reports.
+	ActionAgentRequest         = "agent.request"
+	ActionAgentGuardrailPrefix = "agent.guardrail."
 )
 
 // Entry is one audit record. Before and After are marshalled to JSON; nil means

@@ -17,7 +17,7 @@ import (
 // PromptVersion names the system prompt and the tool descriptions in force. It is
 // stored with every recommendation and every audited tool call, so changing
 // either means changing this.
-const PromptVersion = "triage-v1"
+const PromptVersion = "triage-v2"
 
 // Role is who a Message is from.
 type Role string
@@ -68,6 +68,10 @@ type Request struct {
 	System   string
 	Messages []Message
 	Tools    []ToolDef
+	// MaxOutputTokens is how many tokens remain in the case's token budget (input
+	// and output are budgeted together), so an adapter can pass it as the
+	// provider's output cap. Always positive.
+	MaxOutputTokens int
 }
 
 // Usage is what a call cost, in tokens.

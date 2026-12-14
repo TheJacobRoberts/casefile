@@ -41,13 +41,22 @@ func main() {
 }
 
 // newModel picks the model by name. Only the deterministic stub exists until the
-// Claude adapter (ticket #23).
+// Claude adapter (ticket #23); the others are stubs that misbehave on purpose,
+// for demos of the guardrails.
 func newModel(name string) (triage.Model, error) {
 	switch name {
 	case "stub":
 		return triage.StubModel{}, nil
+	case "stub-invalid":
+		return triage.MisbehavingStub{Mode: triage.ModeInvalid}, nil
+	case "stub-unknown-evidence":
+		return triage.MisbehavingStub{Mode: triage.ModeUnknownEvidence}, nil
+	case "stub-loop":
+		return triage.MisbehavingStub{Mode: triage.ModeLoop}, nil
+	case "stub-hang":
+		return triage.MisbehavingStub{Mode: triage.ModeHang}, nil
 	default:
-		return nil, fmt.Errorf("unknown TRIAGE_MODEL %q (only \"stub\" is available)", name)
+		return nil, fmt.Errorf("unknown TRIAGE_MODEL %q (stub, stub-invalid, stub-unknown-evidence, stub-loop or stub-hang)", name)
 	}
 }
 
@@ -76,7 +85,11 @@ func run(log *slog.Logger) error {
 		Model:        model,
 		API:          triage.NewClient(config.String("BACKOFFICE_URL", "http://localhost:8081"), token),
 		Log:          log,
-		MaxToolCalls: config.Int("MAX_TOOL_CALLS", triage.DefaultMaxToolCalls),
+		Limits: triage.Limits{
+			MaxToolCalls: config.Int("MAX_TOOL_CALLS", triage.DefaultMaxToolCalls),
+			MaxTokens:    config.Int("MAX_CASE_TOKENS", triage.DefaultMaxTokens),
+			Timeout:      config.Duration("CASE_TIMEOUT", triage.DefaultTimeout),
+		},
 		Metrics:      triage.NewMetrics(reg),
 	}
 	consumerMetrics := kafka.NewConsumerMetrics(reg)
@@ -97,7 +110,7 @@ func run(log *slog.Logger) error {
 			errc <- err
 			return
 		}
-		log.Info("triage agent consuming", "topic", kafka.TopicCasesEvents, "group", consumerGroup, "model", model.Name(), "prompt_version", triage.PromptVersion)
+		log.Info("triage agent consuming", "limits", agent.Limits, "topic", kafka.TopicCasesEvents, "group", consumerGroup, "model", model.Name(), "prompt_version", triage.PromptVersion)
 		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, kafka.TopicCasesEvents, agent.Handler(),
 			kafka.WithDeadLetterTopic(kafka.TopicCasesDLQ), kafka.WithMetrics(consumerMetrics))
 	}()

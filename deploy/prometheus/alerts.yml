@@ -75,7 +75,7 @@ groups:
           severity: warning
         annotations:
           summary: "Group {{ $labels.group }} dead-lettered records from {{ $labels.topic }}"
-          description: "Group {{ $labels.group }} moved {{ $value | printf \"%.0f\" }} record(s) from {{ $labels.topic }} to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so this group skipped them) and wait in {{ $labels.topic }}.dlq for a person to inspect and replay them. Consumption continues."
+          description: "Group {{ $labels.group }} moved {{ $value | printf \"%.0f\" }} record(s) from {{ $labels.topic }} to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in {{ $labels.topic }}.dlq for a person to inspect and replay them. Consumption continues."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
 
       - alert: DeadLetterBurst
@@ -115,7 +115,7 @@ groups:
           severity: critical
         annotations:
           summary: "No consumer lag is being reported for group {{ $labels.group }}"
-          description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group {{ $labels.group }}, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+          description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group {{ $labels.group }}, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
 
       - alert: TargetDown

@@ -26,6 +26,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/outbox"
 	"github.com/TheJacobRoberts/casefile/internal/scoring"
+	"github.com/TheJacobRoberts/casefile/internal/triage"
 )
 
 // catalogue is what the services' registries expose: every metric name, and
@@ -119,6 +120,12 @@ func registeredMetrics(t *testing.T) *catalogue {
 	casework.NewPaymentProjector(nil, log, reg, 0)
 	kafka.NewConsumerMetrics(reg)
 	httpserver.Instrument(reg, casework.NewPostgresHandlerWithCap(nil, log, reg, 0))
+
+	// triage-agent
+	reg = fresh()
+	triage.NewMetrics(reg)
+	kafka.NewConsumerMetrics(reg)
+	httpserver.Instrument(reg, http.NewServeMux())
 
 	// outbox-relay (also runs the consumer lag monitor)
 	reg = fresh()

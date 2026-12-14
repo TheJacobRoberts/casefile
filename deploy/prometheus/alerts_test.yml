@@ -126,21 +126,21 @@ tests:
               group: scorer
             exp_annotations:
               summary: "No consumer lag is being reported for group scorer"
-              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group scorer, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group scorer, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
           - exp_labels:
               severity: critical
               group: backoffice-account-context
             exp_annotations:
               summary: "No consumer lag is being reported for group backoffice-account-context"
-              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group backoffice-account-context, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group backoffice-account-context, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
           - exp_labels:
               severity: critical
               group: triage-agent
             exp_annotations:
               summary: "No consumer lag is being reported for group triage-agent"
-              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group triage-agent, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group triage-agent, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
 
   # Only the scorer's lag series disappears while the backoffice group's stays
@@ -162,7 +162,7 @@ tests:
               group: scorer
             exp_annotations:
               summary: "No consumer lag is being reported for group scorer"
-              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group scorer, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group scorer, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
       - eval_time: 9m
         alertname: ConsumerLagStale
@@ -185,7 +185,7 @@ tests:
               group: triage-agent
             exp_annotations:
               summary: "No consumer lag is being reported for group triage-agent"
-              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group triage-agent, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group triage-agent, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
 
   # Only the scorer's poll goes stale (value stops advancing) while the other
@@ -323,7 +323,7 @@ tests:
               topic: payments.events
             exp_annotations:
               summary: "Group scorer dead-lettered records from payments.events"
-              description: "Group scorer moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so this group skipped them) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+              description: "Group scorer moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
           - exp_labels:
               severity: warning
@@ -332,7 +332,7 @@ tests:
               topic: payments.events
             exp_annotations:
               summary: "Group backoffice-account-context dead-lettered records from payments.events"
-              description: "Group backoffice-account-context moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so this group skipped them) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+              description: "Group backoffice-account-context moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
           - exp_labels:
               severity: warning
@@ -341,7 +341,7 @@ tests:
               topic: cases.events
             exp_annotations:
               summary: "Group triage-agent dead-lettered records from cases.events"
-              description: "Group triage-agent moved 1 record(s) from cases.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so this group skipped them) and wait in cases.events.dlq for a person to inspect and replay them. Consumption continues."
+              description: "Group triage-agent moved 1 record(s) from cases.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in cases.events.dlq for a person to inspect and replay them. Consumption continues."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
       # The window moves past the increment: resolved.
       - eval_time: 25m

@@ -46,7 +46,15 @@ var AgentTools = []string{"get_case", "get_account_history", "get_device_graph",
 var (
 	ErrInvalidRecommendation = errors.New("invalid recommendation")
 	ErrInvalidToolCall       = errors.New("invalid tool call record")
+	ErrInvalidGuardrail      = errors.New("invalid guardrail event")
 )
+
+// GuardrailEvents are the guardrail outcomes the agent may report. The backoffice
+// refuses any other name, so the audit action (agent.guardrail.<event>) comes
+// from a closed set.
+var GuardrailEvents = []string{"invalid_output", "unknown_evidence", "retry", "limit_exceeded", "manual_triage", "tool_refused"}
+
+const maxGuardrailBodyBytes = 64 << 10
 
 // Recommendation is the triage agent's advice on a case, as the API returns it.
 // It is advice: it never changes the case or the account.
@@ -82,6 +90,18 @@ type ToolCallRecord struct {
 	IsError       bool            `json:"is_error"`
 	Model         string          `json:"model"`
 	PromptVersion string          `json:"prompt_version"`
+	// ToolCallID is the model's ID for the call (optional). The agent also sends
+	// it as X-Tool-Call-Id, so this entry and the request audit entry can be joined.
+	ToolCallID string `json:"tool_call_id,omitempty"`
+}
+
+// GuardrailRecord is one guardrail outcome the agent reports: what the guardrail
+// did, with a detail object (which limit, which evidence IDs were unknown, and so on).
+type GuardrailRecord struct {
+	Event         string          `json:"event"`
+	Detail        json.RawMessage `json:"detail"`
+	Model         string          `json:"model"`
+	PromptVersion string          `json:"prompt_version"`
 }
 
 // Recommendations stores and reads the agent's advice. WriteRecommendation and RecordToolCall
@@ -97,6 +117,8 @@ type Recommendations interface {
 	GetRecommendation(ctx context.Context, caseID uuid.UUID) (*Recommendation, error)
 	// RecordToolCall audits one tool call as an agent entry.
 	RecordToolCall(ctx context.Context, actor authz.Actor, caseID uuid.UUID, c ToolCallRecord) error
+	// RecordGuardrail audits one guardrail outcome as an agent entry.
+	RecordGuardrail(ctx context.Context, actor authz.Actor, caseID uuid.UUID, g GuardrailRecord) error
 }
 
 func toRecommendation(r sqlc.Recommendation) Recommendation {
@@ -220,8 +242,29 @@ func (r *PostgresStore) RecordToolCall(ctx context.Context, actor authz.Actor, c
 			Actor: actor.ID, ActorKind: actor.Kind, Action: audit.ActionAgentToolCalled, Target: audit.CaseTarget(caseID.String()),
 			After: map[string]any{
 				"tool": c.Tool, "input": c.Input, "output": c.Output, "is_error": c.IsError,
-				"model": c.Model, "prompt_version": c.PromptVersion,
+				"model": c.Model, "prompt_version": c.PromptVersion, "tool_call_id": nilIfEmpty(c.ToolCallID),
 			},
+		}.ForCase(caseID, row.AccountID))
+	})
+}
+
+// RecordGuardrail implements Recommendations. Like RecordToolCall it writes only
+// an audit entry, under the credential's own identity (actor kind agent).
+func (r *PostgresStore) RecordGuardrail(ctx context.Context, actor authz.Actor, caseID uuid.UUID, g GuardrailRecord) error {
+	return r.actLocked(ctx, true, actor, caseID, authz.OpWriteRecommendation, map[string]any{"action": "record_guardrail", "event": g.Event}, nil, func(tx pgx.Tx, row sqlc.Case) error {
+		if !slices.Contains(GuardrailEvents, g.Event) {
+			return errors.Join(ErrInvalidGuardrail, errors.New("event must be one of "+strings.Join(GuardrailEvents, ", ")))
+		}
+		var detail map[string]any
+		if err := json.Unmarshal(g.Detail, &detail); err != nil || detail == nil {
+			return errors.Join(ErrInvalidGuardrail, errors.New("detail must be a JSON object"))
+		}
+		if g.Model == "" || g.PromptVersion == "" {
+			return errors.Join(ErrInvalidGuardrail, errors.New("model and prompt_version are required"))
+		}
+		return audit.Write(ctx, tx, audit.Entry{
+			Actor: actor.ID, ActorKind: actor.Kind, Action: audit.ActionAgentGuardrailPrefix + g.Event, Target: audit.CaseTarget(caseID.String()),
+			After: map[string]any{"detail": detail, "model": g.Model, "prompt_version": g.PromptVersion},
 		}.ForCase(caseID, row.AccountID))
 	})
 }
@@ -229,7 +272,7 @@ func (r *PostgresStore) RecordToolCall(ctx context.Context, actor authz.Actor, c
 // --- HTTP ---
 
 func (a *api) writeRecommendationError(ctx context.Context, w http.ResponseWriter, what string, err error) {
-	if errors.Is(err, ErrInvalidRecommendation) || errors.Is(err, ErrInvalidToolCall) {
+	if errors.Is(err, ErrInvalidRecommendation) || errors.Is(err, ErrInvalidToolCall) || errors.Is(err, ErrInvalidGuardrail) {
 		// The joined error's last part is the specific message.
 		msg := err.Error()
 		if i := strings.LastIndex(msg, "\n"); i >= 0 {
@@ -298,6 +341,28 @@ func (a *api) postToolCall(w http.ResponseWriter, r *http.Request, actor authz.A
 	}
 	if err := a.Recs.RecordToolCall(r.Context(), actor, id, c); err != nil {
 		a.writeRecommendationError(r.Context(), w, "record tool call", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]bool{"recorded": true})
+}
+
+// postGuardrail serves POST /v1/cases/{id}/guardrail-events: the agent reports a
+// guardrail outcome (an invalid answer, a retry, a limit hit, a forced manual
+// triage) so it is audited. 201 and {"recorded": true}.
+func (a *api) postGuardrail(w http.ResponseWriter, r *http.Request, actor authz.Actor) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	var g GuardrailRecord
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxGuardrailBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&g); err != nil {
+		writeError(w, http.StatusBadRequest, `body must be {"event", "detail", "model", "prompt_version"}`)
+		return
+	}
+	if err := a.Recs.RecordGuardrail(r.Context(), actor, id, g); err != nil {
+		a.writeRecommendationError(r.Context(), w, "record guardrail", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]bool{"recorded": true})

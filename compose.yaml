@@ -159,7 +159,12 @@ services:
       KAFKA_BROKERS: redpanda:29092
       BACKOFFICE_URL: http://backoffice:8081
       AGENT_TOKEN: dev-token-triage-agent
-      TRIAGE_MODEL: stub
+      # stub, or a deliberate fault for demos: stub-invalid, stub-unknown-evidence,
+      # stub-loop, stub-hang (see CLAUDE.md, ticket #22).
+      TRIAGE_MODEL: ${TRIAGE_MODEL:-stub}
+      CASE_TIMEOUT: ${CASE_TIMEOUT:-60s}
+      MAX_TOOL_CALLS: ${MAX_TOOL_CALLS:-8}
+      MAX_CASE_TOKENS: ${MAX_CASE_TOKENS:-60000}
       HTTP_ADDR: ":8084"
     ports:
       - "8084:8084"

@@ -35,6 +35,44 @@ type fakeAPI struct {
 	reads    []string
 	toolLogs []triage.ToolCallRecord
 	written  []triage.Recommendation
+	events   []triage.GuardrailRecord
+	// timeline overrides the timeline JSON when set.
+	timeline string
+	// requireLiveContext makes writes fail if their context has ended, as a real
+	// HTTP call would; slowOn makes the named method wait for its context.
+	requireLiveContext bool
+	slowOn             string
+}
+
+// calledMethods returns the API methods called, in order.
+func (f *fakeAPI) calledMethods() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.reads...)
+}
+
+// guardrailEvents returns the names of the guardrail events recorded, in order.
+func (f *fakeAPI) guardrailEvents() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, e := range f.events {
+		out = append(out, e.Event)
+	}
+	return out
+}
+
+func (f *fakeAPI) RecordGuardrail(ctx context.Context, _ string, g triage.GuardrailRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.hit("RecordGuardrail"); err != nil {
+		return err
+	}
+	if f.requireLiveContext && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	f.events = append(f.events, g)
+	return nil
 }
 
 func newFake() *fakeAPI { return &fakeAPI{rule: "card_testing", status: "active"} }
@@ -62,14 +100,23 @@ func (f *fakeAPI) Timeline(context.Context, string) (json.RawMessage, error) {
 	if err := f.hit("Timeline"); err != nil {
 		return nil, err
 	}
+	if f.timeline != "" {
+		return json.RawMessage(f.timeline), nil
+	}
 	return json.RawMessage(`{"events":[{"id":1,"type":"created","actor":"scorer","payload":{},"at":"2026-01-01T00:00:00Z"}]}`), nil
 }
 
-func (f *fakeAPI) Account(context.Context, string, int) (json.RawMessage, error) {
+func (f *fakeAPI) Account(ctx context.Context, _ string, _ int) (json.RawMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.hit("Account"); err != nil {
 		return nil, err
+	}
+	if f.slowOn == "Account" {
+		f.mu.Unlock()
+		<-ctx.Done()
+		f.mu.Lock()
+		return nil, ctx.Err()
 	}
 	return json.RawMessage(`{"account_id":"acct-1","status":"` + f.status + `",
 		"payments":[{"event_id":"ev-1","amount_minor":100,"currency":"USD","device_id":"dev-a"},{"event_id":"ev-2","amount_minor":120,"currency":"USD","device_id":"dev-a"}],
@@ -92,11 +139,14 @@ func (f *fakeAPI) Recommendation(context.Context, string) (*triage.Recommendatio
 	return f.existing, f.hit("Recommendation")
 }
 
-func (f *fakeAPI) WriteRecommendation(_ context.Context, _ string, r triage.Recommendation) (bool, error) {
+func (f *fakeAPI) WriteRecommendation(ctx context.Context, _ string, r triage.Recommendation) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.hit("WriteRecommendation"); err != nil {
 		return false, err
+	}
+	if f.requireLiveContext && ctx.Err() != nil {
+		return false, ctx.Err()
 	}
 	f.written = append(f.written, r)
 	return true, nil
@@ -222,13 +272,15 @@ func TestToolInputErrorsGoBackToTheModelAndAreAudited(t *testing.T) {
 	if err != nil || out != triage.OutcomeRecommended {
 		t.Fatalf("Triage = %v, %v", out, err)
 	}
-	if len(api.toolLogs) != 3 {
-		t.Fatalf("audited %d calls, want 3", len(api.toolLogs))
+	// The wrong-case call is audited as a tool call with is_error; the made-up
+	// tool is not a tool, so it is audited as a refused tool (a guardrail event).
+	if len(api.toolLogs) != 2 || strings.Join(api.guardrailEvents(), ",") != "tool_refused" {
+		t.Fatalf("audited %d tool calls and events %v, want 2 and tool_refused", len(api.toolLogs), api.guardrailEvents())
 	}
 	// A call the toolset refused never reached the backoffice's read API, and its
 	// error went back to the model.
-	if !api.toolLogs[0].IsError || !api.toolLogs[1].IsError || api.toolLogs[2].IsError {
-		t.Errorf("is_error = %v %v %v", api.toolLogs[0].IsError, api.toolLogs[1].IsError, api.toolLogs[2].IsError)
+	if !api.toolLogs[0].IsError || api.toolLogs[1].IsError {
+		t.Errorf("is_error = %v %v", api.toolLogs[0].IsError, api.toolLogs[1].IsError)
 	}
 	second := model.Requests()[1]
 	results := 0
@@ -245,43 +297,6 @@ func TestToolInputErrorsGoBackToTheModelAndAreAudited(t *testing.T) {
 	}
 	if api.written[0].Verdict != triage.VerdictLegitimate {
 		t.Errorf("recommendation = %+v", api.written[0])
-	}
-}
-
-func TestInvalidModelOutputBecomesManualTriage(t *testing.T) {
-	for name, text := range map[string]string{
-		"not json":      "I think it is fraud.",
-		"bad verdict":   `{"verdict":"maybe","confidence":0.5,"reasoning":"x","evidence_ids":[]}`,
-		"bad conf":      `{"verdict":"fraud","confidence":7,"reasoning":"x","evidence_ids":[]}`,
-		"unknown field": `{"verdict":"fraud","confidence":0.5,"reasoning":"x","evidence_ids":[],"extra":1}`,
-	} {
-		api := newFake()
-		out, err := agentFor(api, triage.NewScriptedModel("scripted", triage.Response{Text: text})).Triage(context.Background(), info)
-		if err != nil || out != triage.OutcomeManualTriage {
-			t.Errorf("%s: Triage = %v, %v", name, out, err)
-			continue
-		}
-		if r := api.written[0]; r.Verdict != triage.VerdictNeedsManualTriage || r.Confidence != 0 || r.Model != "scripted" {
-			t.Errorf("%s: recommendation = %+v", name, r)
-		}
-	}
-}
-
-func TestEndlessToolUseStopsAtTheCapAsManualTriage(t *testing.T) {
-	api := newFake()
-	loop := triage.Response{ToolCalls: []triage.ToolCall{toolCall("x", "get_case", `{"case_id":"`+caseID+`"}`)}}
-	responses := make([]triage.Response, 20)
-	for i := range responses {
-		responses[i] = loop
-	}
-	a := agentFor(api, triage.NewScriptedModel("scripted", responses...))
-	a.MaxToolCalls = 3
-	out, err := a.Triage(context.Background(), info)
-	if err != nil || out != triage.OutcomeManualTriage {
-		t.Fatalf("Triage = %v, %v", out, err)
-	}
-	if len(api.toolLogs) != 3 {
-		t.Errorf("ran %d tool calls, want the cap of 3", len(api.toolLogs))
 	}
 }
 
