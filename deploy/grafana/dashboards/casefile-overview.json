@@ -541,7 +541,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (group) (kafka_consumer_group_lag)",
+          "expr": "sum by (group) (max by (group, topic, partition) (kafka_consumer_group_lag))",
           "legendFormat": "{{group}}"
         }
       ],
@@ -584,7 +584,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "kafka_consumer_group_lag",
+          "expr": "max by (group, partition) (kafka_consumer_group_lag)",
           "legendFormat": "{{group}} p{{partition}}"
         }
       ],

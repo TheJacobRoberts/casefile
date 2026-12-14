@@ -1,0 +1,109 @@
+# Prometheus alert rules for the Compose stack, loaded by prometheus.yml
+# (rule_files). They are code: change them here, run `make test` (promtool
+# check and the unit tests in alerts_test.yml) and look at them on
+# http://localhost:9091/alerts or /api/v1/alerts.
+#
+# THRESHOLDS (demo defaults; to tune, edit the number in the expr or `for:`):
+#   ConsumerLagGrowing   lag > 100 records and rose over the last 3m, for 2m
+#   ConsumerLagHigh      lag > 100 records, for 10m (even when not growing)
+#   ConsumerLagStale     lag poll older than 60s, for 1m
+#   ConsumerLagAbsent    a watched group has no lag series, for 2m (per group)
+#   TargetDown           up == 0, for 1m
+#   OutboxRowStuck       oldest unpublished outbox row older than 60s, for 1m
+#   ScorerEventsFailing  more than 5 scorer poison or error results in 2m, for 1m
+#
+# Healthy lag is a few records (seed background is 5 events/s, the scorer
+# keeps up), so 100 is far above normal and a stalled scorer crosses it in
+# about 20s of background traffic. Production would want larger numbers.
+#
+# Lag is summed per group and topic only after `max by (partition)`: the lag
+# monitor runs in every outbox-relay instance (standbys report too), and
+# summing the instances' copies would double the lag.
+#
+# No Alertmanager: alerts are visible in Prometheus (/alerts, /api/v1/alerts)
+# and nothing is sent anywhere. See docs/runbooks/.
+groups:
+  - name: consumer-lag
+    rules:
+      - alert: ConsumerLagGrowing
+        expr: |
+          sum by (group, topic) (max by (group, topic, partition) (kafka_consumer_group_lag)) > 100
+          and
+          delta(sum by (group, topic) (max by (group, topic, partition) (kafka_consumer_group_lag))[3m:30s]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Consumer group {{ $labels.group }} is falling behind on {{ $labels.topic }}"
+          description: "Group {{ $labels.group }} is {{ $value }} records behind on {{ $labels.topic }} and was still growing 3 minutes ago. The consumer is stopped, stalled on a poison record, or too slow."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+
+      - alert: ConsumerLagHigh
+        expr: |
+          sum by (group, topic) (max by (group, topic, partition) (kafka_consumer_group_lag)) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer group {{ $labels.group }} has been behind on {{ $labels.topic }} for 10 minutes"
+          description: "Group {{ $labels.group }} has had more than 100 records of lag on {{ $labels.topic }} for 10 minutes ({{ $value }} now), growing or not. A consumer stalled with no new traffic looks like this."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+
+      - alert: ScorerEventsFailing
+        expr: |
+          increase(scorer_events_processed_total{result=~"poison|error"}[2m]) > 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The scorer is failing to process events ({{ $labels.result }})"
+          description: "The scorer recorded {{ $value | printf \"%.0f\" }} {{ $labels.result }} results in 2 minutes. A stuck record is retried about once a second and counted each time, so a poison event keeps this firing until the record is skipped (it clears about 2 minutes after) or the dead-letter queue exists."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+
+  - name: lag-reporting
+    rules:
+      - alert: ConsumerLagStale
+        expr: |
+          time() - max by (group, topic) (kafka_consumer_group_lag_last_success_timestamp_seconds) > 60
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer lag for group {{ $labels.group }} has not been refreshed"
+          description: "The last successful lag poll of group {{ $labels.group }} on {{ $labels.topic }} was {{ $value }}s ago, so the lag alerts cannot be trusted. The lag monitor in outbox-relay cannot reach Kafka or has hung."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+      - alert: ConsumerLagAbsent
+        expr: |
+          absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer"})
+          or
+          absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="backoffice-account-context"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No consumer lag is being reported for group {{ $labels.group }}"
+          description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group {{ $labels.group }}, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The two groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+      - alert: TargetDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus could not scrape {{ $labels.instance }} (job {{ $labels.job }}) for 1 minute. If this is outbox-relay, lag and outbox metrics are not reported."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+  - name: outbox
+    rules:
+      - alert: OutboxRowStuck
+        expr: outbox_oldest_unpublished_age_seconds > 60
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The outbox relay is not publishing"
+          description: "The oldest unpublished outbox row is {{ $value }}s old (normally under a second). The relay is down, Kafka is unreachable, or one row can never be published and blocks the rows behind it."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/outbox-stuck.md

@@ -71,9 +71,9 @@ func run(log *slog.Logger) error {
 	relay := outbox.NewRelay(pool, prod, log, reg, config.Int("BATCH_SIZE", 100), config.Duration("POLL_INTERVAL", 500*time.Millisecond))
 
 	// Consumer lag is measured here, not in the consumers, so it is still
-	// reported (and growing) when a consumer is down. Only the active relay's
-	// peers would duplicate it, so run one relay (standbys also report; sum
-	// by group with max, not sum).
+	// reported (and growing) when a consumer is down. Standby relays run their
+	// own monitor too, so each instance reports the same lag; when summing
+	// partitions, take max by (group, topic, partition) across instances first.
 	lag, err := kafka.NewLagMonitor(reg, brokers, config.String("LAG_TOPIC", kafka.TopicPaymentsEvents),
 		config.List("LAG_GROUPS", []string{"scorer", "backoffice-account-context"})...)
 	if err != nil {
