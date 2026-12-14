@@ -250,7 +250,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any, allowEmpty bool) 
 }
 
 // writeActionError maps the errors every action can return.
-func (a *api) writeActionError(w http.ResponseWriter, what string, err error) {
+func (a *api) writeActionError(ctx context.Context, w http.ResponseWriter, what string, err error) {
 	var denied *DeniedError
 	switch {
 	case errors.As(err, &denied):
@@ -267,7 +267,7 @@ func (a *api) writeActionError(w http.ResponseWriter, what string, err error) {
 		errors.Is(err, ErrInvalidKind), errors.Is(err, ErrInvalidReason):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
-		a.log().Error(what, "error", err)
+		a.log().ErrorContext(ctx, what, "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 	}
 }
@@ -280,7 +280,7 @@ func (a *api) getTimeline(w http.ResponseWriter, r *http.Request, _ authz.Actor)
 	}
 	events, err := a.Timeline.Timeline(r.Context(), id)
 	if err != nil {
-		a.writeActionError(w, "timeline", err)
+		a.writeActionError(r.Context(), w, "timeline", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
@@ -301,7 +301,7 @@ func (a *api) postComment(w http.ResponseWriter, r *http.Request, actor authz.Ac
 	}
 	ev, err := a.Actions.Comment(r.Context(), actor, id, body.Text)
 	if err != nil {
-		a.writeActionError(w, "comment", err)
+		a.writeActionError(r.Context(), w, "comment", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, ev)
@@ -322,7 +322,7 @@ func (a *api) postClose(w http.ResponseWriter, r *http.Request, actor authz.Acto
 	}
 	c, err := a.Actions.Close(r.Context(), actor, id, body.Resolution)
 	if err != nil {
-		a.writeActionError(w, "close case", err)
+		a.writeActionError(r.Context(), w, "close case", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
@@ -343,7 +343,7 @@ func (a *api) postReopen(w http.ResponseWriter, r *http.Request, actor authz.Act
 	}
 	c, err := a.Actions.Reopen(r.Context(), actor, id, body.Reason)
 	if err != nil {
-		a.writeActionError(w, "reopen case", err)
+		a.writeActionError(r.Context(), w, "reopen case", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, c)

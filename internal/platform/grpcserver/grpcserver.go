@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
@@ -38,7 +39,8 @@ func New(reg *prometheus.Registry, opts ...grpc.ServerOption) *grpc.Server {
 		dur.WithLabelValues(info.FullMethod).Observe(time.Since(start).Seconds())
 		return resp, err
 	}
-	srv := grpc.NewServer(append([]grpc.ServerOption{grpc.ChainUnaryInterceptor(intercept)}, opts...)...)
+	// The stats handler starts a server span per call, continuing the caller's trace.
+	srv := grpc.NewServer(append([]grpc.ServerOption{grpc.StatsHandler(otelgrpc.NewServerHandler()), grpc.ChainUnaryInterceptor(intercept)}, opts...)...)
 	reflection.Register(srv)
 	return srv
 }

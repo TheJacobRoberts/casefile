@@ -9,6 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -43,7 +47,25 @@ func interval(d time.Duration) pgtype.Interval {
 // rule fired, the account row and one case write per hit are in one
 // transaction, so a crash leaves all or none of them and a redelivered event is
 // a no-op for every rule, even after a case closed.
-func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (bool, []HitResult, error) {
+func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, eventID string, ingestedAt time.Time, hits []RuleHit) (applied bool, results []HitResult, err error) {
+	// The case write is one span (the Postgres transaction). The outbox rows it
+	// writes store this span's context, so the relay's publish is its child.
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "scorer case write (postgres)",
+		trace.WithAttributes(attribute.String("db.system.name", "postgresql"), attribute.Int("rule_hits", len(hits))))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		opened := 0
+		for _, r := range results {
+			if r.Opened {
+				opened++
+			}
+		}
+		span.SetAttributes(attribute.Bool("applied", applied), attribute.Int("cases_opened", opened))
+		span.End()
+	}()
 	tx, err := c.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return false, nil, fmt.Errorf("begin: %w", err)
@@ -57,7 +79,6 @@ func (c *PostgresCases) RecordEvent(ctx context.Context, tenantID, accountID, ev
 	} else if err != nil {
 		return false, nil, fmt.Errorf("record processed event: %w", err)
 	}
-	var results []HitResult
 	if len(hits) > 0 {
 		if err := q.UpsertAccount(ctx, sqlc.UpsertAccountParams{TenantID: tenantID, ID: accountID}); err != nil {
 			return false, nil, fmt.Errorf("upsert account: %w", err)

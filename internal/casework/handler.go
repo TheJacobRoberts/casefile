@@ -333,7 +333,7 @@ func (a *api) authenticated(op authz.Operation, next func(http.ResponseWriter, *
 			return
 		}
 		if err != nil {
-			a.log().Error("authenticate", "error", err)
+			a.log().ErrorContext(r.Context(), "authenticate", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
@@ -358,7 +358,7 @@ func (a *api) getMe(w http.ResponseWriter, r *http.Request, actor authz.Actor) {
 	if a.Profiles != nil {
 		var err error
 		if name, err = a.Profiles.DisplayName(r.Context(), actor.ID); err != nil {
-			a.log().Error("load profile", "error", err)
+			a.log().ErrorContext(r.Context(), "load profile", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
@@ -379,7 +379,7 @@ func (a *api) log() *slog.Logger {
 // is a 500: a denial that left no record must not look handled.
 func (a *api) denied(w http.ResponseWriter, r *http.Request, actor authz.Actor, op authz.Operation, target, reason string) {
 	if err := a.Denials.RecordDenial(r.Context(), actor, op, target, reason); err != nil {
-		a.log().Error("audit denial", "error", err)
+		a.log().ErrorContext(r.Context(), "audit denial", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -421,7 +421,7 @@ func (a *api) listCases(w http.ResponseWriter, r *http.Request, _ authz.Actor) {
 	}
 	cases, err := a.Cases.List(r.Context(), f, limit)
 	if err != nil {
-		a.log().Error("list cases", "error", err)
+		a.log().ErrorContext(r.Context(), "list cases", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -443,7 +443,7 @@ func (a *api) getCase(w http.ResponseWriter, r *http.Request, _ authz.Actor) {
 		return
 	}
 	if err != nil {
-		a.log().Error("get case", "error", err)
+		a.log().ErrorContext(r.Context(), "get case", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -481,7 +481,7 @@ func (a *api) assignCase(w http.ResponseWriter, r *http.Request, actor authz.Act
 	case errors.Is(err, ErrUnknownAssignee):
 		writeError(w, http.StatusUnprocessableEntity, "assignee is not a known user")
 	case err != nil:
-		a.log().Error("assign case", "error", err)
+		a.log().ErrorContext(r.Context(), "assign case", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 	default:
 		writeJSON(w, http.StatusOK, c)

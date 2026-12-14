@@ -9,7 +9,13 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
+
+const tracerName = "github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 
 // Producer publishes records synchronously: Publish returns only once the
 // broker has acknowledged the record from all in-sync replicas, or fails
@@ -56,6 +62,12 @@ func (p *Producer) PublishTo(ctx context.Context, topic string, key, value []byt
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
+	// The publish span is a child of the caller's span, and its context travels
+	// in the record's headers, so the consumer's span becomes its child.
+	ctx, span := otel.Tracer(tracerName).Start(ctx, topic+" publish", trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(attribute.String("messaging.system", "kafka"), attribute.String("messaging.destination.name", topic),
+			attribute.String("messaging.operation.type", "send")))
+	defer span.End()
 	rec := &kgo.Record{Topic: topic, Key: key, Value: value}
 	// Sorted, so the same row always produces the same record.
 	names := make([]string, 0, len(headers))
@@ -66,6 +78,7 @@ func (p *Producer) PublishTo(ctx context.Context, topic string, key, value []byt
 	for _, name := range names {
 		rec.Headers = append(rec.Headers, kgo.RecordHeader{Key: name, Value: []byte(headers[name])})
 	}
+	otel.GetTextMapPropagator().Inject(ctx, headerCarrier{rec})
 	// Wait on ctx ourselves: ProduceSync can block past the context when a
 	// request is in flight on a connection to a dead broker.
 	done := make(chan error, 1)
@@ -75,10 +88,15 @@ func (p *Producer) PublishTo(ctx context.Context, topic string, key, value []byt
 	select {
 	case err := <-done:
 		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
 			return fmt.Errorf("publish to %s: %w", topic, err)
 		}
+		span.SetAttributes(attribute.Int64("messaging.kafka.offset", rec.Offset), attribute.Int64("messaging.destination.partition.id", int64(rec.Partition)))
 		return nil
 	case <-ctx.Done():
+		span.RecordError(ctx.Err())
+		span.SetStatus(codes.Error, ctx.Err().Error())
 		return fmt.Errorf("publish to %s: %w", topic, ctx.Err())
 	}
 }

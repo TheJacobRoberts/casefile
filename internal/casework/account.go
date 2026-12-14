@@ -153,7 +153,7 @@ func (a *api) getAccount(w http.ResponseWriter, r *http.Request, _ authz.Actor) 
 	limit = min(limit, a.paymentCap()) // no more payments are kept than the cap
 	ctxt, err := a.Accounts.AccountContext(r.Context(), id, limit)
 	if err != nil {
-		a.writeActionError(w, "account context", err)
+		a.writeActionError(r.Context(), w, "account context", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, ctxt)

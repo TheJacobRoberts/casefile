@@ -8,6 +8,10 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Handler processes one record. A non-nil error means the record was not
@@ -128,7 +132,7 @@ func Consume(ctx context.Context, log *slog.Logger, brokers []string, group, top
 			return nil
 		}
 		for _, ferr := range fetches.Errors() {
-			log.Warn("kafka fetch error", "topic", ferr.Topic, "partition", ferr.Partition, "error", ferr.Err)
+			log.WarnContext(ctx, "kafka fetch error", "topic", ferr.Topic, "partition", ferr.Partition, "error", ferr.Err)
 		}
 		// Take the leases now: a record whose partition is revoked after this
 		// point is abandoned, and one revoked before it has no lease.
@@ -146,10 +150,10 @@ func Consume(ctx context.Context, log *slog.Logger, brokers []string, group, top
 			}
 			committed, err := owned.commitIfOwned(l, func() error { return c.CommitRecords(ctx, rec) })
 			if err != nil {
-				log.Warn("offset commit failed; the record may be redelivered", "offset", rec.Offset, "error", err)
+				log.WarnContext(l.ctx, "offset commit failed; the record may be redelivered", "offset", rec.Offset, "error", err)
 			}
 			if !committed {
-				log.Info("partition revoked before commit; record left for the new owner", "partition", rec.Partition, "offset", rec.Offset)
+				log.InfoContext(l.ctx, "partition revoked before commit; record left for the new owner", "partition", rec.Partition, "offset", rec.Offset)
 			}
 		})
 	}
@@ -157,16 +161,30 @@ func Consume(ctx context.Context, log *slog.Logger, brokers []string, group, top
 
 // process calls h until it succeeds. It returns false if the lease context
 // ends first (revoked or shutting down), in which case nothing may be committed.
+//
+// Each attempt runs in its own consumer span, a child of the span that published
+// the record (taken from the record's headers), and h receives that span's
+// context.
 func process(ctx context.Context, log *slog.Logger, h Handler, rec *kgo.Record) bool {
+	parent := otel.GetTextMapPropagator().Extract(ctx, headerCarrier{rec})
 	for {
-		err := h(ctx, rec)
+		sctx, span := otel.Tracer(tracerName).Start(parent, rec.Topic+" process", trace.WithSpanKind(trace.SpanKindConsumer),
+			trace.WithAttributes(attribute.String("messaging.system", "kafka"), attribute.String("messaging.destination.name", rec.Topic),
+				attribute.String("messaging.operation.type", "process"), attribute.Int64("messaging.destination.partition.id", int64(rec.Partition)),
+				attribute.Int64("messaging.kafka.offset", rec.Offset)))
+		err := h(sctx, rec)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
 		if ctx.Err() != nil {
 			return false
 		}
 		if err == nil {
 			return true
 		}
-		log.Error("processing failed, retrying", "topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "error", err)
+		log.ErrorContext(sctx, "processing failed, retrying", "topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "error", err)
 		select {
 		case <-ctx.Done():
 			return false

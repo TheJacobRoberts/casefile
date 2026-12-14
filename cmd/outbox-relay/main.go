@@ -23,6 +23,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/outbox"
+	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry"
 )
 
 const topicPartitions = 6
@@ -40,6 +41,12 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	shutdownTracing, err := telemetry.Setup(ctx, "outbox-relay")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = shutdownTracing(ctx) }()
+
 	brokers := config.List("KAFKA_BROKERS", []string{"localhost:9092"})
 	addr := config.String("HTTP_ADDR", ":8083")
 
@@ -49,7 +56,7 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	if err := ensureTopic(ctx, log, brokers); err != nil {
+	if err := kafka.EnsureTopics(ctx, log, brokers, topicPartitions, kafka.TopicCasesEvents, kafka.TopicActionsEvents); err != nil {
 		return err
 	}
 	// The producer has no default topic: every row names its own.
@@ -72,30 +79,5 @@ func run(log *slog.Logger) error {
 	go func() { errc <- relay.Run(ctx) }()
 	err = <-errc
 	stop()
-	return err
-}
-
-// ensureTopic waits for the broker to come up, then creates the topics the outbox
-// publishes to (cases.events and actions.events).
-func ensureTopic(ctx context.Context, log *slog.Logger, brokers []string) error {
-	var err error
-	for attempt := 1; attempt <= 30; attempt++ {
-		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		for _, topic := range []string{kafka.TopicCasesEvents, kafka.TopicActionsEvents} {
-			if err = kafka.EnsureTopic(tctx, brokers, topic, topicPartitions); err != nil {
-				break
-			}
-		}
-		cancel()
-		if err == nil {
-			return nil
-		}
-		log.Warn("kafka not ready", "attempt", attempt, "error", err)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
-	}
 	return err
 }

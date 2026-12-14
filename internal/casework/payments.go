@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"google.golang.org/protobuf/proto"
 
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
@@ -62,7 +64,15 @@ func NewPaymentProjector(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Re
 // record was not processed and its offset must not be committed. Unparseable or
 // invalid events return an error wrapping ErrPoison. It is idempotent on
 // (tenant, event_id): a redelivered or republished event changes nothing.
-func (p *PaymentProjector) Handle(ctx context.Context, rec *kgo.Record) error {
+func (p *PaymentProjector) Handle(ctx context.Context, rec *kgo.Record) (err error) {
+	ctx, span := otel.Tracer("github.com/TheJacobRoberts/casefile/internal/casework").Start(ctx, "backoffice project payment")
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
 	var ev paymentsv1.PaymentEvent
 	if err := proto.Unmarshal(rec.Value, &ev); err != nil {
 		return fmt.Errorf("%w: unparseable: %w", ErrPoison, err)
@@ -124,7 +134,7 @@ func (p *PaymentProjector) Handle(ctx context.Context, rec *kgo.Record) error {
 		p.processed.WithLabelValues("stored").Inc()
 	} else {
 		p.processed.WithLabelValues("duplicate").Inc()
-		p.log.Info("duplicate payment event skipped", "event_id", ev.GetEventId(), "account_id", ev.GetAccountId())
+		p.log.InfoContext(ctx, "duplicate payment event skipped", "event_id", ev.GetEventId(), "account_id", ev.GetAccountId())
 	}
 	return nil
 }

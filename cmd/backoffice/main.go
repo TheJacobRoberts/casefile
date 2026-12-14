@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -21,6 +20,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/httpserver"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry"
 )
 
 const (
@@ -41,6 +41,12 @@ func main() {
 func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	shutdownTracing, err := telemetry.Setup(ctx, "backoffice")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = shutdownTracing(ctx) }()
 
 	addr := config.String("HTTP_ADDR", ":8081")
 	pool, err := db.Connect(ctx, config.String("DATABASE_URL", "postgres://casefile_app:casefile_app@localhost:5432/casefile"))
@@ -65,7 +71,7 @@ func run(log *slog.Logger) error {
 	go func() {
 		// The API is already up: a Kafka outage delays only the projection. If the
 		// topic cannot be ensured after all attempts, the process exits.
-		if err := ensureTopic(ctx, log, brokers); err != nil {
+		if err := kafka.EnsureTopics(ctx, log, brokers, topicPartitions, paymentsTopic); err != nil {
 			errc <- err
 			return
 		}
@@ -87,24 +93,4 @@ func routes(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry, paym
 	mux.Handle("/v1/audit/", audit.NewPostgresHandler(pool, log))
 	mux.Handle("/", casework.NewPostgresHandlerWithCap(pool, log, reg, paymentCap))
 	return mux
-}
-
-// ensureTopic waits for the broker to come up, then creates the topic.
-func ensureTopic(ctx context.Context, log *slog.Logger, brokers []string) error {
-	var err error
-	for attempt := 1; attempt <= 30; attempt++ {
-		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = kafka.EnsureTopic(tctx, brokers, paymentsTopic, topicPartitions)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		log.Warn("kafka not ready", "attempt", attempt, "error", err)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
-	}
-	return err
 }

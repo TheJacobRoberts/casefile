@@ -19,8 +19,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry"
 )
 
 // Message is one event to publish: the record's topic, key, value and optional
@@ -34,12 +36,21 @@ type Message struct {
 }
 
 // Add inserts m into the outbox using db, which must be the caller's open
-// domain transaction, and returns the row's id.
+// domain transaction, and returns the row's id. The trace context of ctx, if it
+// has a span, is stored in the row's headers (traceparent), and the relay
+// publishes it, so consumers of the event continue the trace that wrote the row.
+// A trace header already in m.Headers is kept.
 func Add(ctx context.Context, db sqlc.DBTX, m Message) (int64, error) {
 	var headers []byte
-	if len(m.Headers) > 0 {
+	hdrs := m.Headers
+	if tc := telemetry.Headers(ctx); len(tc) > 0 {
+		hdrs = make(map[string]string, len(m.Headers)+len(tc))
+		maps.Copy(hdrs, tc)
+		maps.Copy(hdrs, m.Headers)
+	}
+	if len(hdrs) > 0 {
 		var err error
-		if headers, err = json.Marshal(m.Headers); err != nil {
+		if headers, err = json.Marshal(hdrs); err != nil {
 			return 0, fmt.Errorf("marshal outbox headers: %w", err)
 		}
 	}

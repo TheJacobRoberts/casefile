@@ -351,7 +351,7 @@ func (a *api) postAction(w http.ResponseWriter, r *http.Request, actor authz.Act
 	}
 	act, err := a.Workflow.Request(r.Context(), actor, id, body.Kind)
 	if err != nil {
-		a.writeActionError(w, "request action", err)
+		a.writeActionError(r.Context(), w, "request action", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, act)
@@ -387,7 +387,7 @@ func (a *api) decideAction(w http.ResponseWriter, r *http.Request, actor authz.A
 		act, err = a.Workflow.Reject(r.Context(), actor, id, body.Reason)
 	}
 	if err != nil {
-		a.writeActionError(w, "decide action", err)
+		a.writeActionError(r.Context(), w, "decide action", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, act)
@@ -401,7 +401,7 @@ func (a *api) listCaseActions(w http.ResponseWriter, r *http.Request, _ authz.Ac
 	}
 	acts, err := a.Workflow.ListForCase(r.Context(), id)
 	if err != nil {
-		a.writeActionError(w, "list case actions", err)
+		a.writeActionError(r.Context(), w, "list case actions", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"actions": acts})
@@ -427,7 +427,7 @@ func (a *api) listActions(w http.ResponseWriter, r *http.Request, _ authz.Actor)
 	}
 	acts, err := a.Workflow.ListByState(r.Context(), state, limit)
 	if err != nil {
-		a.writeActionError(w, "list actions", err)
+		a.writeActionError(r.Context(), w, "list actions", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"actions": acts})

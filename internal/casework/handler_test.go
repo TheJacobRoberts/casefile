@@ -1,20 +1,27 @@
 package casework_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
+	"github.com/TheJacobRoberts/casefile/internal/platform/httpserver"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry/testtrace"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
 )
@@ -126,4 +133,66 @@ func TestBackofficeCaseQueue(t *testing.T) {
 	if status, _ := get("/v1/cases/" + uuid.NewString()); status != http.StatusNotFound {
 		t.Errorf("unknown id: %d, want 404", status)
 	}
+}
+
+// A log line written while handling a traced request carries the request
+// span's trace_id, so an error in the log can be found in Jaeger.
+func TestBackofficeErrorLogCarriesTraceID(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	testtrace.Install(t)
+	pool := testsupport.Postgres(t)
+	var buf syncBuffer
+	srv := httptest.NewServer(httpserver.Traced(casework.NewPostgresHandler(pool, logging.New(&buf, "test"), prometheus.NewRegistry())))
+	defer srv.Close()
+	pool.Close() // authenticating now fails: an internal error that is logged
+
+	parent, root := otel.Tracer("test").Start(context.Background(), "client")
+	defer root.End()
+	req, err := http.NewRequestWithContext(parent, http.MethodGet, srv.URL+"/v1/cases", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+devusers.Analyst1.Token)
+	otel.GetTextMapPropagator().Inject(parent, propagation.HeaderCarrier(req.Header))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	var line map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(l), &m) == nil && m["level"] == "ERROR" {
+			line = m
+		}
+	}
+	if line == nil {
+		t.Fatalf("no error line logged: %q", buf.String())
+	}
+	if line["trace_id"] != root.SpanContext().TraceID().String() {
+		t.Errorf("trace_id = %v, want the request's trace %s", line["trace_id"], root.SpanContext().TraceID())
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the server goroutine to write.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

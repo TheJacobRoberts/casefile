@@ -10,8 +10,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
+	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry"
 )
 
 // relayLockID is the Postgres advisory lock that makes one relay the active one.
@@ -117,7 +122,7 @@ func (r *Relay) Run(ctx context.Context) error {
 		wait := r.poll
 		switch {
 		case err != nil && ctx.Err() == nil:
-			r.log.Warn("outbox publish failed; will retry", "error", err)
+			r.log.WarnContext(ctx, "outbox publish failed; will retry", "error", err)
 		case err == nil && n == int(r.batchSize):
 			wait = 0 // a full batch: more is probably waiting
 		}
@@ -151,7 +156,20 @@ func (r *Relay) publishBatch(ctx context.Context, q *sqlc.Queries) (int, error) 
 				return i, fmt.Errorf("outbox row %d: bad headers: %w", row.ID, err)
 			}
 		}
-		if err := r.pub.PublishTo(ctx, row.Topic, []byte(row.Key), row.Payload, headers); err != nil {
+		// The row's stored trace context is the parent of the relay span, whose
+		// child is the producer's publish span; the producer writes that span's
+		// context over the stored traceparent, so consumers continue the trace.
+		pctx, span := otel.Tracer("github.com/TheJacobRoberts/casefile/internal/platform/outbox").Start(
+			telemetry.FromHeaders(ctx, headers), "outbox relay "+row.Topic, trace.WithSpanKind(trace.SpanKindProducer),
+			trace.WithAttributes(attribute.Int64("outbox.row_id", row.ID), attribute.String("messaging.destination.name", row.Topic)))
+		perr := r.pub.PublishTo(pctx, row.Topic, []byte(row.Key), row.Payload, headers)
+		if perr != nil {
+			span.RecordError(perr)
+			span.SetStatus(codes.Error, perr.Error())
+		}
+		span.End()
+		if err := perr; err != nil {
+			r.log.WarnContext(pctx, "outbox row publish failed", "row_id", row.ID, "topic", row.Topic, "error", err)
 			if ctx.Err() == nil {
 				r.failures.Inc()
 			}
@@ -177,7 +195,7 @@ func (r *Relay) refreshBacklog(ctx context.Context, q *sqlc.Queries) {
 	b, err := q.OutboxBacklog(bctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			r.log.Warn("outbox backlog query failed", "error", err)
+			r.log.WarnContext(ctx, "outbox backlog query failed", "error", err)
 		}
 		return
 	}

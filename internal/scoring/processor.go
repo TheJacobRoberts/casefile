@@ -8,11 +8,17 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 
 	paymentsv1 "github.com/TheJacobRoberts/casefile/gen/northwind/payments/v1"
 	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
 )
+
+const tracerName = "github.com/TheJacobRoberts/casefile/internal/scoring"
 
 // RuleHit is one rule that fired for an event: the rule's name and the case
 // score, 0 to 100.
@@ -76,20 +82,57 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 		return fmt.Errorf("%w: missing event_id, tenant_id, account_id or ingested_at", ErrPoison)
 	}
 	tenantID, accountID, eventID := ev.GetTenantId(), ev.GetAccountId(), ev.GetEventId()
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(attribute.String("event_id", eventID), attribute.String("account_id", accountID), attribute.String("tenant_id", tenantID))
+	hits, err := p.score(ctx, &ev)
+	if err != nil {
+		return err
+	}
+
+	applied, results, err := p.Cases.RecordEvent(ctx, tenantID, accountID, eventID, ev.GetIngestedAt().AsTime(), hits)
+	if err != nil {
+		return fmt.Errorf("record event: %w", err)
+	}
+	if !applied {
+		p.Log.InfoContext(ctx, "duplicate event skipped", "event_id", eventID, "account_id", accountID)
+		return nil
+	}
+	for i, h := range hits {
+		attrs := []any{"rule", h.Rule, "account_id", accountID, "score", h.Score}
+		if i < len(results) {
+			attrs = append(attrs, "case_id", results[i].CaseID, "opened", results[i].Opened)
+		}
+		p.Log.InfoContext(ctx, "case hit recorded", attrs...)
+	}
+	return nil
+}
+
+// score updates the Redis velocity counters for ev and applies every rule,
+// returning the rules that fired. Its span covers the Redis work.
+func (p *Processor) score(ctx context.Context, ev *paymentsv1.PaymentEvent) (hits []RuleHit, err error) {
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "scorer score (redis velocity)")
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.SetAttributes(attribute.Int("rule_hits", len(hits)))
+		span.End()
+	}()
+	tenantID, accountID, eventID := ev.GetTenantId(), ev.GetAccountId(), ev.GetEventId()
 	// Window on ingested_at, set by ingest; occurred_at is client-supplied and unvalidated.
 	// Resolve the event's first-seen time before any Redis write, so a copy
 	// republished with a later ingested_at writes exactly what the first did and
 	// cannot inflate counts for the genuine events after it.
 	at, err := p.Velocity.FirstSeen(ctx, tenantID, eventID, ev.GetIngestedAt().AsTime())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var hits []RuleHit
 
 	if ct := p.Rules.CardTesting; ct.Enabled() && ct.IsSmall(ev.GetAmountMinor()) {
 		count, err := p.Velocity.RecordSmall(ctx, tenantID, accountID, eventID, at, ct.Window)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if score, fires := ct.Score(count); fires {
 			hits = append(hits, RuleHit{rules.CardTestingName, score})
@@ -99,7 +142,7 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 	if ds := p.Rules.DeviceSharing; ds.Enabled() && ev.GetDeviceId() != "" {
 		distinct, err := p.Velocity.RecordDevice(ctx, tenantID, accountID, ev.GetDeviceId(), at, ds.Window)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if score, fires := ds.Score(distinct); fires {
 			hits = append(hits, RuleHit{rules.DeviceSharingName, score})
@@ -108,27 +151,11 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 	if vb := p.Rules.VelocityBurst; vb.Enabled() {
 		short, baseline, err := p.Velocity.RecordAny(ctx, tenantID, accountID, eventID, at, vb.ShortWindow, vb.BaselineWindow)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if score, fires := vb.Score(short, baseline); fires {
 			hits = append(hits, RuleHit{rules.VelocityBurstName, score})
 		}
 	}
-
-	applied, results, err := p.Cases.RecordEvent(ctx, tenantID, accountID, eventID, ev.GetIngestedAt().AsTime(), hits)
-	if err != nil {
-		return fmt.Errorf("record event: %w", err)
-	}
-	if !applied {
-		p.Log.Info("duplicate event skipped", "event_id", eventID, "account_id", accountID)
-		return nil
-	}
-	for i, h := range hits {
-		attrs := []any{"rule", h.Rule, "account_id", accountID, "score", h.Score}
-		if i < len(results) {
-			attrs = append(attrs, "case_id", results[i].CaseID, "opened", results[i].Opened)
-		}
-		p.Log.Info("case hit recorded", attrs...)
-	}
-	return nil
+	return hits, nil
 }

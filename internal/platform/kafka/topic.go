@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
@@ -36,6 +38,40 @@ func EnsureTopic(ctx context.Context, brokers []string, topic string, partitions
 		return fmt.Errorf("create topic %s: %w", topic, res.Err)
 	}
 	return nil
+}
+
+// Startup retry policy of EnsureTopics.
+const (
+	ensureAttempts = 30
+	ensureTimeout  = 5 * time.Second
+	ensureDelay    = 2 * time.Second
+)
+
+// EnsureTopics waits for the broker to come up, then creates each topic that does
+// not exist, retrying for about a minute (a service usually starts alongside
+// its broker). It returns the last error once the attempts are used up, or
+// ctx's error if ctx ends first.
+func EnsureTopics(ctx context.Context, log *slog.Logger, brokers []string, partitions int32, topics ...string) error {
+	var err error
+	for attempt := 1; attempt <= ensureAttempts; attempt++ {
+		tctx, cancel := context.WithTimeout(ctx, ensureTimeout)
+		for _, topic := range topics {
+			if err = EnsureTopic(tctx, brokers, topic, partitions); err != nil {
+				break
+			}
+		}
+		cancel()
+		if err == nil {
+			return nil
+		}
+		log.WarnContext(ctx, "kafka not ready", "attempt", attempt, "error", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(ensureDelay):
+		}
+	}
+	return err
 }
 
 // Admin inspects consumer groups. It is mainly for tests and tooling.

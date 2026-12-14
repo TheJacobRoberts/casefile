@@ -220,3 +220,32 @@ func TestConsumeDoesNotCommitRevokedPartition(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureTopicsCreatesAndIsIdempotent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	brokers := testsupport.Redpanda(t)
+	a, b := testsupport.Topic("ensure.a"), testsupport.Topic("ensure.b")
+	for range 2 {
+		if err := kafka.EnsureTopics(context.Background(), logging.New(io.Discard, "test"), brokers, 2, a, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, topic := range []string{a, b} {
+		// A topic that exists reports end offsets (0 records) without error.
+		if _, err := kafka.EndOffsets(context.Background(), brokers, topic); err != nil {
+			t.Errorf("topic %s: %v", topic, err)
+		}
+	}
+}
+
+func TestEnsureTopicsStopsWhenContextEnds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	// Nothing listens here, so the call can only end by its context.
+	err := kafka.EnsureTopics(ctx, logging.New(io.Discard, "test"), []string{"127.0.0.1:1"}, 1, "t")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+}

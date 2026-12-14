@@ -21,6 +21,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/rules"
+	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry"
 	"github.com/TheJacobRoberts/casefile/internal/scoring"
 )
 
@@ -42,6 +43,12 @@ func main() {
 func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	shutdownTracing, err := telemetry.Setup(ctx, "scorer")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = shutdownTracing(ctx) }()
 
 	brokers := config.List("KAFKA_BROKERS", []string{"localhost:9092"})
 	addr := config.String("HTTP_ADDR", ":8082")
@@ -66,7 +73,7 @@ func run(log *slog.Logger) error {
 	rdb := redis.NewClient(&redis.Options{Addr: config.String("REDIS_ADDR", "localhost:6379")})
 	defer func() { _ = rdb.Close() }()
 
-	if err := ensureTopic(ctx, log, brokers); err != nil {
+	if err := kafka.EnsureTopics(ctx, log, brokers, topicPartitions, paymentsTopic); err != nil {
 		return err
 	}
 
@@ -96,26 +103,6 @@ func run(log *slog.Logger) error {
 	}()
 	err = <-errc
 	stop()
-	return err
-}
-
-// ensureTopic waits for the broker to come up, then creates the topic.
-func ensureTopic(ctx context.Context, log *slog.Logger, brokers []string) error {
-	var err error
-	for attempt := 1; attempt <= 30; attempt++ {
-		tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err = kafka.EnsureTopic(tctx, brokers, paymentsTopic, topicPartitions)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		log.Warn("kafka not ready", "attempt", attempt, "error", err)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
-	}
 	return err
 }
 

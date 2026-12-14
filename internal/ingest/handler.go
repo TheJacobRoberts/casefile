@@ -106,10 +106,10 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request) int {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		return h.write(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON body: " + err.Error()})
+		return h.write(r.Context(), w, http.StatusBadRequest, errorResponse{Error: "invalid JSON body: " + err.Error()})
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return h.write(w, http.StatusBadRequest, errorResponse{Error: "invalid JSON body: unexpected data after object"})
+		return h.write(r.Context(), w, http.StatusBadRequest, errorResponse{Error: "invalid JSON body: unexpected data after object"})
 	}
 	res, err := h.svc.Submit(r.Context(), r.Header.Get(IdempotencyKeyHeader), req)
 	var verr *ValidationError
@@ -118,26 +118,26 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request) int {
 		if res.Replayed {
 			w.Header().Set(ReplayHeader, "true")
 		}
-		return h.write(w, http.StatusAccepted, acceptedResponse{EventID: res.EventID, AccountID: res.AccountID, Status: "accepted"})
+		return h.write(r.Context(), w, http.StatusAccepted, acceptedResponse{EventID: res.EventID, AccountID: res.AccountID, Status: "accepted"})
 	case errors.Is(err, ErrInvalidKey):
-		return h.write(w, http.StatusBadRequest, errorResponse{Error: IdempotencyKeyHeader + " header is required (1 to 255 characters)"})
+		return h.write(r.Context(), w, http.StatusBadRequest, errorResponse{Error: IdempotencyKeyHeader + " header is required (1 to 255 characters)"})
 	case errors.As(err, &verr):
-		return h.write(w, http.StatusUnprocessableEntity, errorResponse{Error: "validation failed", Fields: verr.Fields})
+		return h.write(r.Context(), w, http.StatusUnprocessableEntity, errorResponse{Error: "validation failed", Fields: verr.Fields})
 	case errors.Is(err, ErrConflict):
-		return h.write(w, http.StatusConflict, errorResponse{Error: ErrConflict.Error()})
+		return h.write(r.Context(), w, http.StatusConflict, errorResponse{Error: ErrConflict.Error()})
 	case errors.Is(err, ErrUnavailable):
-		return h.write(w, http.StatusServiceUnavailable, errorResponse{Error: "could not publish event; retry with the same " + IdempotencyKeyHeader})
+		return h.write(r.Context(), w, http.StatusServiceUnavailable, errorResponse{Error: "could not publish event; retry with the same " + IdempotencyKeyHeader})
 	default:
 		h.log.ErrorContext(r.Context(), "submit payment", "error", err)
-		return h.write(w, http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return h.write(r.Context(), w, http.StatusInternalServerError, errorResponse{Error: "internal error"})
 	}
 }
 
-func (h *Handler) write(w http.ResponseWriter, status int, body any) int {
+func (h *Handler) write(ctx context.Context, w http.ResponseWriter, status int, body any) int {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		h.log.Error("write response", "error", err)
+		h.log.ErrorContext(ctx, "write response", "error", err)
 	}
 	return status
 }

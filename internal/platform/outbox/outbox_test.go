@@ -1,10 +1,13 @@
 package outbox_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,11 +17,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/outbox"
+	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry/testtrace"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
 )
@@ -353,5 +361,124 @@ func TestAppRoleCanOnlyInsertAndMarkPublished(t *testing.T) {
 		if _, err := e.pool.Exec(ctx, stmt); err == nil {
 			t.Errorf("%q succeeded for the application role, want permission denied", stmt)
 		}
+	}
+}
+
+// The trace context active when a row is written travels through the outbox and
+// the relay to Kafka: the published record's traceparent is in the writer's
+// trace, and the relay's span is a child of the writer's span.
+func TestOutboxCarriesTraceContextThroughRelay(t *testing.T) {
+	spans := testtrace.Install(t)
+	e := newEnv(t)
+
+	ctx, writer := otel.Tracer("test").Start(context.Background(), "case write")
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := outbox.Add(ctx, tx, outbox.Message{TenantID: tenant.NorthwindPay, Topic: e.topic, Key: "c1", Payload: []byte("p"), Headers: map[string]string{"n": "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writer.End()
+
+	run(t, e.relay(e.prod, 10))
+	e.waitDrained(t)
+	rec := e.consume(t, 1)[0]
+
+	var traceparent, n string
+	for _, h := range rec.Headers {
+		switch h.Key {
+		case "traceparent":
+			traceparent = string(h.Value)
+		case "n":
+			n = string(h.Value)
+		}
+	}
+	if n != "1" {
+		t.Errorf("caller's header lost: n = %q", n)
+	}
+	got := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(context.Background(), propagation.MapCarrier{"traceparent": traceparent}))
+	if !got.IsValid() || got.TraceID() != writer.SpanContext().TraceID() {
+		t.Fatalf("published traceparent %q is not in the writer's trace %s", traceparent, writer.SpanContext().TraceID())
+	}
+	// The record's parent is the relay's publish span, whose ancestor is the writer.
+	byID := map[trace.SpanID]sdktrace.ReadOnlySpan{}
+	for _, s := range spans.Ended() {
+		byID[s.SpanContext().SpanID()] = s
+	}
+	pub, ok := byID[got.SpanID()]
+	if !ok {
+		t.Fatalf("no ended span %s for the record's traceparent", got.SpanID())
+	}
+	relay := byID[pub.Parent().SpanID()]
+	if relay == nil || relay.Parent().SpanID() != writer.SpanContext().SpanID() {
+		t.Errorf("relay span is not a child of the writer's span")
+	}
+}
+
+type alwaysFails struct{}
+
+func (alwaysFails) PublishTo(context.Context, string, []byte, []byte, map[string]string) error {
+	return errors.New("broker down")
+}
+
+// lockedBuffer is a bytes.Buffer safe for the relay goroutine to write.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// The relay's failure log for a row carries the trace of the request that wrote
+// the row, so the failure can be found from the trace.
+func TestRelayPublishFailureLogCarriesRowTraceID(t *testing.T) {
+	testtrace.Install(t)
+	e := newEnv(t)
+	ctx, writer := otel.Tracer("test").Start(context.Background(), "case write")
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := outbox.Add(ctx, tx, outbox.Message{TenantID: tenant.NorthwindPay, Topic: e.topic, Key: "c1", Payload: []byte("p")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writer.End()
+
+	var buf lockedBuffer
+	r := outbox.NewRelay(e.pool, alwaysFails{}, logging.New(&buf, "test"), prometheus.NewRegistry(), 10, 20*time.Millisecond)
+	run(t, r)
+
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		for _, l := range strings.Split(buf.String(), "\n") {
+			var m map[string]any
+			if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "outbox row publish failed" {
+				if m["trace_id"] != writer.SpanContext().TraceID().String() {
+					t.Fatalf("trace_id = %v, want the writer's %s", m["trace_id"], writer.SpanContext().TraceID())
+				}
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no failure line logged: %q", buf.String())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

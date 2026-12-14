@@ -239,7 +239,7 @@ func (h *handler) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.logger().Error("authenticate", "error", err)
+		h.logger().ErrorContext(r.Context(), "authenticate", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -248,7 +248,7 @@ func (h *handler) query(w http.ResponseWriter, r *http.Request) {
 	if d := authz.Check(actor, authz.OpReadAudit, authz.Target{}); !d.Allowed {
 		attempted := map[string]any{"query": r.URL.RawQuery}
 		if err := h.Denial(r.Context(), platformaudit.Denial(actor, authz.OpReadAudit, queryTarget, d.Reason, attempted)); err != nil {
-			h.logger().Error("audit denial", "error", err)
+			h.logger().ErrorContext(r.Context(), "audit denial", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
@@ -290,7 +290,7 @@ func (h *handler) query(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.logger().Error("query audit log", "error", err)
+		h.logger().ErrorContext(r.Context(), "query audit log", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
