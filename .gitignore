@@ -2,3 +2,5 @@
 .claude
 web/node_modules
 web/dist
+deploy/k8s/overlays/.stamp.*
+.cache/

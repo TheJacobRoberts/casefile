@@ -98,7 +98,7 @@ func run(log *slog.Logger) error {
 
 	errc := make(chan error, 2)
 	go func() { errc <- httpserver.Run(ctx, addr, httpserver.Instrument(reg, mux)) }()
-	go func() { errc <- relay.Run(ctx) }()
+	go func() { errc <- relay.RunWithRetry(ctx, 2*time.Second) }()
 	err = <-errc
 	stop()
 	return err

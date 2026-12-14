@@ -82,15 +82,15 @@ func run(log *slog.Logger) error {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	agent := &triage.Agent{
-		Model:        model,
-		API:          triage.NewClient(config.String("BACKOFFICE_URL", "http://localhost:8081"), token),
-		Log:          log,
+		Model: model,
+		API:   triage.NewClient(config.String("BACKOFFICE_URL", "http://localhost:8081"), token),
+		Log:   log,
 		Limits: triage.Limits{
 			MaxToolCalls: config.Int("MAX_TOOL_CALLS", triage.DefaultMaxToolCalls),
 			MaxTokens:    config.Int("MAX_CASE_TOKENS", triage.DefaultMaxTokens),
 			Timeout:      config.Duration("CASE_TIMEOUT", triage.DefaultTimeout),
 		},
-		Metrics:      triage.NewMetrics(reg),
+		Metrics: triage.NewMetrics(reg),
 	}
 	consumerMetrics := kafka.NewConsumerMetrics(reg)
 

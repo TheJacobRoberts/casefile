@@ -1,5 +1,7 @@
-# Prometheus for the local Compose stack. Every service serves /metrics on its
-# HTTP port; the job name is the service name and is used by the dashboards.
+# Prometheus for the local Compose stack and the kind cluster (deploy/k8s turns
+# this file into a ConfigMap unchanged: the service DNS names and ports below
+# are the same in both). Every service serves /metrics on its HTTP port; the
+# job name is the service name and is used by the dashboards.
 global:
   scrape_interval: 5s
   evaluation_interval: 5s

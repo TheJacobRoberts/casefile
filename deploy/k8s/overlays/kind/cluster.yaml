@@ -1,0 +1,16 @@
+# kind cluster for `make kind-up`. Host ports are the Compose ports plus 10000
+# so a running Compose stack does not clash. Bound to loopback only.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: casefile
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30080, hostPort: 18080, listenAddress: 127.0.0.1}  # ingest HTTP
+      - {containerPort: 30090, hostPort: 19090, listenAddress: 127.0.0.1}  # ingest gRPC
+      - {containerPort: 30081, hostPort: 18081, listenAddress: 127.0.0.1}  # backoffice
+      - {containerPort: 30083, hostPort: 18083, listenAddress: 127.0.0.1}  # outbox-relay
+      - {containerPort: 30084, hostPort: 18084, listenAddress: 127.0.0.1}  # triage-agent
+      - {containerPort: 30091, hostPort: 19091, listenAddress: 127.0.0.1}  # prometheus
+      - {containerPort: 30300, hostPort: 13000, listenAddress: 127.0.0.1}  # grafana
+      - {containerPort: 30686, hostPort: 26686, listenAddress: 127.0.0.1}  # jaeger UI

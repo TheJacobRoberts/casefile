@@ -482,3 +482,102 @@ func TestRelayPublishFailureLogCarriesRowTraceID(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// lockHolders returns the backend pids that currently hold a relay-style
+// advisory lock in the test database.
+func lockHolders(t *testing.T, owner *pgxpool.Pool) []int32 {
+	t.Helper()
+	rows, err := owner.Query(context.Background(),
+		`SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var pids []int32
+	for rows.Next() {
+		var pid int32
+		if err := rows.Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
+// waitHolder waits until exactly one session holds the lock and returns it; if
+// not is non-zero it must be a different session.
+func waitHolder(t *testing.T, owner *pgxpool.Pool, not int32) int32 {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if h := lockHolders(t, owner); len(h) == 1 && h[0] != not {
+			return h[0]
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no single new lock holder (not %d), holders %v", not, lockHolders(t, owner))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func runRetry(t *testing.T, r *outbox.Relay) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.RunWithRetry(ctx, 20*time.Millisecond) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("relay: %v", err)
+		}
+	})
+}
+
+// Killing the active relay's database session must not end the relay: it
+// re-takes the lock and publishes rows added afterwards, with no duplicates.
+func TestRelaySurvivesLosingItsSession(t *testing.T) {
+	app, owner := testsupport.PostgresWithOwner(t)
+	e := newEnv(t)
+	e.pool = app
+	e.add(t, "before", 1)
+	runRetry(t, e.relay(e.prod, 10))
+	e.waitDrained(t)
+	pid := waitHolder(t, owner, 0)
+
+	if _, err := owner.Exec(context.Background(), "SELECT pg_terminate_backend($1)", pid); err != nil {
+		t.Fatal(err)
+	}
+	waitHolder(t, owner, pid)
+	e.add(t, "after", 2)
+	e.waitDrained(t)
+	if n := e.endOffsets(t); n != 2 {
+		t.Errorf("topic holds %d records, want 2", n)
+	}
+}
+
+// With a standby running, killing the active session leaves exactly one active
+// relay, and every row is published exactly once.
+func TestOneRelayActiveAfterSessionKillWithStandby(t *testing.T) {
+	app, owner := testsupport.PostgresWithOwner(t)
+	e := newEnv(t)
+	e.pool = app
+	runRetry(t, e.relay(e.prod, 10))
+	pid := waitHolder(t, owner, 0)
+	runRetry(t, e.relay(e.prod, 10)) // standby: blocked on the lock
+	e.add(t, "one", 1)
+	e.waitDrained(t)
+
+	if _, err := owner.Exec(context.Background(), "SELECT pg_terminate_backend($1)", pid); err != nil {
+		t.Fatal(err)
+	}
+	waitHolder(t, owner, pid)
+	e.add(t, "two", 2)
+	e.waitDrained(t)
+	time.Sleep(300 * time.Millisecond) // a second holder would show up by now
+	if h := lockHolders(t, owner); len(h) != 1 {
+		t.Errorf("lock holders = %v, want exactly one active relay", h)
+	}
+	if n := e.endOffsets(t); n != 2 {
+		t.Errorf("topic holds %d records, want 2", n)
+	}
+}

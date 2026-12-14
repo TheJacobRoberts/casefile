@@ -19,6 +19,13 @@ jobs:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # kubeconform downloads the Kubernetes schemas on first use; cache them so
+      # make k8s-validate (part of make verify) mostly runs offline. The key
+      # follows the schema version set in the script.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/kubeconform
+          key: kubeconform-${{ hashFiles('scripts/k8s-validate.sh') }}
       # Same target developers run locally. The runner has Docker, which the
       # testcontainers integration tests need.
       - run: make verify
@@ -28,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [ingest, scorer, backoffice, outbox-relay, migrate]
+        service: [ingest, scorer, backoffice, outbox-relay, triage-agent, migrate]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3

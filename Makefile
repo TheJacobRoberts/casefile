@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test web-install web-dev web-test web-typecheck web-build verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -59,4 +59,16 @@ web-test: web/node_modules/.package-lock.json ## Run the analyst UI tests (Vites
 web-build: web/node_modules/.package-lock.json ## Typecheck and build the analyst UI into web/dist
 	cd web && npm run build
 
-verify: generate-check lint test web-typecheck web-test ## generate-check + lint + test + web typecheck and tests
+kind-up: ## Create the kind cluster (if missing), build and load the images, deploy everything and wait (needs Docker, kubectl)
+	bash scripts/kind-up.sh
+
+kind-down: ## Delete the kind cluster
+	go tool -modfile=go.tool.mod kind delete cluster --name casefile
+
+kind-demo: ## The demo (make demo) against the kind cluster; runs kind-up first
+	bash scripts/demo.sh kind
+
+k8s-validate: ## Render the Kustomize manifests and validate them with kubeconform (no cluster, no kubectl)
+	bash scripts/k8s-validate.sh
+
+verify: generate-check lint test k8s-validate web-typecheck web-test ## generate-check + lint + test + manifest validation + web typecheck and tests

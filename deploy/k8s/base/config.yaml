@@ -1,0 +1,37 @@
+# Shared configuration. Everything in this file is DEVELOPMENT ONLY: the
+# passwords and tokens are the same public values Compose uses (see
+# internal/platform/devusers) and must never be used anywhere real.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: casefile-config
+  namespace: casefile
+data:
+  KAFKA_BROKERS: redpanda:29092
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+  DYNAMODB_ENDPOINT: http://dynamodb:8000
+  REDIS_ADDR: redis:6379
+  BACKOFFICE_URL: http://backoffice:8081
+  TRIAGE_MODEL: stub
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: casefile-dev-credentials
+  namespace: casefile
+  labels:
+    casefile.dev/dev-only: "true"
+  annotations:
+    casefile.dev/warning: "DEVELOPMENT ONLY. Public values, never reuse."
+type: Opaque
+stringData:
+  POSTGRES_USER: casefile
+  POSTGRES_PASSWORD: casefile
+  POSTGRES_DB: casefile
+  # Only the migrate Job gets the owner URL.
+  MIGRATE_DATABASE_URL: postgres://casefile:casefile@postgres:5432/casefile
+  APP_DB_PASSWORD: casefile_app
+  # The application role the services connect as.
+  DATABASE_URL: postgres://casefile_app:casefile_app@postgres:5432/casefile
+  # The triage agent's own public dev credential (devusers.TriageAgent).
+  AGENT_TOKEN: dev-token-triage-agent

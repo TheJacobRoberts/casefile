@@ -138,6 +138,37 @@ func (r *Relay) Run(ctx context.Context) error {
 	}
 }
 
+// maxRetryWait caps the backoff between RunWithRetry attempts.
+const maxRetryWait = 30 * time.Second
+
+// RunWithRetry runs Run until ctx is cancelled (then it returns nil). When Run
+// fails because the database session was lost or could not be opened, it waits
+// and runs again, which reconnects and re-takes the relay lock (or waits as a
+// standby), so a Postgres outage or a killed session does not end the process.
+// The wait starts at base, doubles per consecutive failure up to 30s, and resets
+// once a run has lasted that long, so a long outage logs a warning every 30s
+// rather than every base.
+func (r *Relay) RunWithRetry(ctx context.Context, base time.Duration) error {
+	wait := base
+	for {
+		started := time.Now()
+		err := r.Run(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if time.Since(started) >= maxRetryWait {
+			wait = base
+		}
+		r.log.WarnContext(ctx, "outbox relay stopped; retrying", "error", err, "retry_in", wait.String())
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, maxRetryWait)
+	}
+}
+
 // publishBatch publishes up to one batch of unpublished rows in id order and
 // returns how many it published. It stops at the first failure.
 func (r *Relay) publishBatch(ctx context.Context, q *sqlc.Queries) (int, error) {

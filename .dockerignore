@@ -4,3 +4,5 @@
 *.local.md
 web
 node_modules
+.cache
+deploy/k8s

@@ -8,11 +8,11 @@ linters:
     - unconvert
   exclusions:
     paths:
-      - gen
+      - ^gen/
 formatters:
   enable:
     - gofmt
     - goimports
   exclusions:
     paths:
-      - gen
+      - ^gen/

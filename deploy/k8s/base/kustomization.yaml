@@ -1,0 +1,42 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: casefile
+
+resources:
+  - namespace.yaml
+  - config.yaml
+  - redpanda.yaml
+  - postgres.yaml
+  - redis.yaml
+  - dynamodb.yaml
+  - jaeger.yaml
+  - migrate.yaml
+  - apps.yaml
+  - prometheus.yaml
+  - grafana.yaml
+
+# The monitoring config is generated from the files Compose mounts, so there is
+# one copy. They live outside this directory, so rendering needs
+# --load-restrictor LoadRestrictionsNone (the Makefile passes it).
+configMapGenerator:
+  - name: prometheus-config
+    options:
+      disableNameSuffixHash: true
+    files:
+      - ../../prometheus/prometheus.yml
+      - ../../prometheus/alerts.yml
+  - name: grafana-datasources
+    options:
+      disableNameSuffixHash: true
+    files:
+      - ../../grafana/provisioning/datasources/prometheus.yml
+  - name: grafana-dashboard-providers
+    options:
+      disableNameSuffixHash: true
+    files:
+      - ../../grafana/provisioning/dashboards/dashboards.yml
+  - name: grafana-dashboards
+    options:
+      disableNameSuffixHash: true
+    files:
+      - ../../grafana/dashboards/casefile-overview.json
