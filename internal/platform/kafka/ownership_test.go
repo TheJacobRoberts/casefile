@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 func TestOwnershipNeverCommitsAfterRevoke(t *testing.T) {
@@ -57,5 +59,58 @@ func TestOwnershipLeasesEndWithParentContext(t *testing.T) {
 	cancel()
 	if l.ctx.Err() == nil {
 		t.Error("lease outlived the consumer context")
+	}
+}
+
+// A batched commit is refused for a partition that was lost or revoked and for
+// a stale lease that assign replaced, but still made when only the consumer
+// stops (a graceful stop flushes).
+func TestCommitUnlessRevokedRefusesLostAndReplacedLeasesOnly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	o := newOwnership()
+	o.assign(ctx, map[string][]int32{"t": {0, 1, 2}})
+	l0, l1, l2 := o.lease("t", 0), o.lease("t", 1), o.lease("t", 2)
+
+	o.revoke(map[string][]int32{"t": {0}}) // what OnPartitionsLost does
+	o.assign(ctx, map[string][]int32{"t": {2}})
+	if o.lease("t", 2) == l2 {
+		t.Fatal("assign did not replace t/2's lease")
+	}
+	cancel() // graceful stop
+
+	commits := 0
+	commit := func() error { commits++; return nil }
+	if ok, _ := o.commitUnlessRevoked(l0, commit); ok {
+		t.Error("committed a lost partition")
+	}
+	if ok, _ := o.commitUnlessRevoked(l2, commit); ok {
+		t.Error("committed under a lease that assign replaced")
+	}
+	if commits != 0 {
+		t.Fatalf("%d commits for revoked leases", commits)
+	}
+	if ok, err := o.commitUnlessRevoked(l1, commit); !ok || err != nil || commits != 1 {
+		t.Errorf("graceful stop did not commit t/1: ok=%v err=%v commits=%d", ok, err, commits)
+	}
+}
+
+// A pending record is only ever committed under the lease it was processed
+// under: after a revoke and a re-assign the old record is not visible through
+// the new lease.
+func TestPendingRecordIsBoundToItsLease(t *testing.T) {
+	o := newOwnership()
+	o.assign(context.Background(), map[string][]int32{"t": {0}})
+	old := o.lease("t", 0)
+	p := &pendingCommits{m: map[partition]pendingEntry{}}
+	k := partition{"t", 0}
+	rec := &kgo.Record{Topic: "t", Offset: 5}
+	p.set(k, rec, old)
+	if p.get(k, old) != rec {
+		t.Fatal("pending record not found under its own lease")
+	}
+	o.revoke(map[string][]int32{"t": {0}})
+	o.assign(context.Background(), map[string][]int32{"t": {0}})
+	if p.get(k, o.lease("t", 0)) != nil {
+		t.Error("a record from the earlier ownership is visible under the new lease")
 	}
 }

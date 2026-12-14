@@ -33,6 +33,10 @@ type partition struct {
 type lease struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	// revoked is set (under ownership.mu) when the partition is revoked, lost or
+	// reassigned, as opposed to the consumer merely stopping, which cancels ctx
+	// only. Batched commits check it so a graceful shutdown can still flush.
+	revoked bool
 }
 
 // ownership tracks which partitions this consumer currently owns. A rebalance
@@ -55,6 +59,7 @@ func (o *ownership) assign(parent context.Context, parts map[string][]int32) {
 		for _, id := range ids {
 			k := partition{topic, id}
 			if old := o.leases[k]; old != nil {
+				old.revoked = true
 				old.cancel()
 			}
 			ctx, cancel := context.WithCancel(parent)
@@ -65,13 +70,21 @@ func (o *ownership) assign(parent context.Context, parts map[string][]int32) {
 
 // revoke cancels the leases. It waits for an in-flight commit to finish, and
 // once it returns no further commit for these partitions can happen.
-func (o *ownership) revoke(parts map[string][]int32) {
+func (o *ownership) revoke(parts map[string][]int32) { o.revokeWith(parts, nil) }
+
+// revokeWith is revoke, calling before for each owned partition while its lease
+// is still valid (and under the same mutex, so no other commit interleaves).
+func (o *ownership) revokeWith(parts map[string][]int32, before func(partition, *lease)) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for topic, ids := range parts {
 		for _, id := range ids {
 			k := partition{topic, id}
 			if l := o.leases[k]; l != nil {
+				if before != nil {
+					before(k, l)
+				}
+				l.revoked = true
 				l.cancel()
 				delete(o.leases, k)
 			}
@@ -96,6 +109,73 @@ func (o *ownership) commitIfOwned(l *lease, commit func() error) (bool, error) {
 	return true, commit()
 }
 
+// commitUnlessRevoked calls commit unless the partition was revoked. Unlike
+// commitIfOwned it still commits when only the consumer is stopping.
+func (o *ownership) commitUnlessRevoked(l *lease, commit func() error) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if l.revoked {
+		return false, nil
+	}
+	return true, commit()
+}
+
+// pendingEntry is a processed, uncommitted record and the lease it was
+// processed under. A commit only ever uses that lease, so a record from an
+// earlier ownership of the partition cannot be committed under a later one.
+type pendingEntry struct {
+	rec *kgo.Record
+	l   *lease
+}
+
+// pendingCommits holds, per partition, the newest processed and not yet
+// committed record (batched mode). The poll loop adds and flushes; the revoke
+// callback reads it.
+type pendingCommits struct {
+	mu sync.Mutex
+	m  map[partition]pendingEntry
+}
+
+func (p *pendingCommits) set(k partition, r *kgo.Record, l *lease) {
+	p.mu.Lock()
+	p.m[k] = pendingEntry{r, l}
+	p.mu.Unlock()
+}
+
+// get returns the pending record of k if it was processed under lease l.
+func (p *pendingCommits) get(k partition, l *lease) *kgo.Record {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e, ok := p.m[k]; ok && e.l == l {
+		return e.rec
+	}
+	return nil
+}
+
+func (p *pendingCommits) snapshot() map[partition]pendingEntry {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make(map[partition]pendingEntry, len(p.m))
+	for k, e := range p.m {
+		out[k] = e
+	}
+	return out
+}
+
+// clear forgets the entries of snap that are still the current ones.
+func (p *pendingCommits) clear(snap map[partition]pendingEntry) {
+	p.mu.Lock()
+	for k, e := range snap {
+		if p.m[k] == e {
+			delete(p.m, k)
+		}
+	}
+	p.mu.Unlock()
+}
+
+// commitTimeout bounds a batch commit made while the consumer is stopping.
+const commitTimeout = 5 * time.Second
+
 // Option configures Consume.
 type Option func(*consumeConfig)
 
@@ -103,6 +183,9 @@ type consumeConfig struct {
 	dlqTopic string
 	dlq      DeadLetterPublisher
 	metrics  *ConsumerMetrics
+	// batchSize is the most processed records whose commit may be deferred; 0
+	// commits every record as soon as its handler succeeds.
+	batchSize int
 }
 
 // WithDeadLetterTopic turns on dead-lettering: when the handler returns an error
@@ -117,6 +200,30 @@ func WithDeadLetterPublisher(p DeadLetterPublisher) Option {
 	return func(c *consumeConfig) { c.dlq = p }
 }
 
+// maxCommitDelay bounds how long a processed record's commit may be deferred
+// under WithBatchedCommits.
+const maxCommitDelay = time.Second
+
+// WithBatchedCommits commits offsets in batches instead of after every record:
+// once n records have been processed, once maxCommitDelay has passed, at the end
+// of each fetch, and straight after a record is dead-lettered. Only the newest
+// processed offset of each partition is committed, and only after its handler
+// (and every earlier record's on that partition) has succeeded, so the rule
+// "never commit a record whose handler has not succeeded" is unchanged. What
+// changes is the redelivery window after a crash: up to n processed records are
+// handled again, which the handlers (idempotent by event id) already tolerate. The lease check and the revoke mutex apply to the batch
+// commit exactly as to a single one. Use it for fast handlers, where the synchronous commit
+// round trip matters to the per-record time (see docs/performance.md).
+//
+// A graceful stop flushes the batch (leases end only after it) and a revoke
+// commits the revoked partitions' processed records while the lease is valid.
+// A graceful stop can redeliver at most the one record in flight, because its
+// handler's context is cancelled and it may report an error (for example pgx's
+// "commit: context canceled") after its work committed. A rebalance can
+// redeliver at most one in-flight record per revoked partition. Only a crash
+// redelivers up to n. Handlers must stay idempotent.
+func WithBatchedCommits(n int) Option { return func(c *consumeConfig) { c.batchSize = n } }
+
 // WithMetrics records the consumer's metrics.
 func WithMetrics(m *ConsumerMetrics) Option { return func(c *consumeConfig) { c.metrics = m } }
 
@@ -130,6 +237,9 @@ type deadLetterer struct {
 	pub     DeadLetterPublisher
 	metrics *ConsumerMetrics
 	now     func() time.Time
+	// sent is set by send when a record was acknowledged; Consume reads and
+	// clears it (one goroutine), to flush batched commits after a dead letter.
+	sent bool
 }
 
 // send makes one attempt to publish rec and reports whether it was acknowledged.
@@ -139,6 +249,7 @@ func (d *deadLetterer) send(ctx context.Context, log *slog.Logger, rec *kgo.Reco
 		log.ErrorContext(ctx, "dead-letter publish failed, retrying", "topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "dlq", d.topic, "error", err)
 		return false
 	}
+	d.sent = true
 	d.metrics.inc(d.group, rec.Topic)
 	log.WarnContext(ctx, "poison record moved to the dead-letter topic", "topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "group", d.group, "dlq", d.topic, "error", cause)
 	return true
@@ -182,6 +293,7 @@ func Consume(ctx context.Context, log *slog.Logger, brokers []string, group, top
 		cfg.metrics.init(group, topic)
 	}
 	owned := newOwnership()
+	pend := &pendingCommits{m: map[partition]pendingEntry{}}
 	c, err := kgo.NewClient(
 		kgo.SeedBrokers(brokers...),
 		kgo.ConsumerGroup(group),
@@ -191,8 +303,19 @@ func Consume(ctx context.Context, log *slog.Logger, brokers []string, group, top
 		kgo.OnPartitionsAssigned(func(_ context.Context, _ *kgo.Client, parts map[string][]int32) {
 			owned.assign(ctx, parts)
 		}),
-		kgo.OnPartitionsRevoked(func(_ context.Context, _ *kgo.Client, parts map[string][]int32) {
-			owned.revoke(parts)
+		kgo.OnPartitionsRevoked(func(rctx context.Context, cl *kgo.Client, parts map[string][]int32) {
+			// Hand the partition over with everything processed so far
+			// committed, while the lease is still valid. The entry stays in
+			// pending: the poll loop's own flush must find the lease revoked.
+			owned.revokeWith(parts, func(k partition, l *lease) {
+				if rec := pend.get(k, l); rec != nil {
+					cctx, cancel := context.WithTimeout(context.WithoutCancel(rctx), commitTimeout)
+					defer cancel()
+					if err := cl.CommitRecords(cctx, rec); err != nil {
+						log.WarnContext(rctx, "offset commit at revoke failed; the records may be redelivered", "partition", rec.Partition, "offset", rec.Offset, "error", err)
+					}
+				}
+			})
 		}),
 		kgo.OnPartitionsLost(func(_ context.Context, _ *kgo.Client, parts map[string][]int32) {
 			owned.revoke(parts)
@@ -217,12 +340,48 @@ func Consume(ctx context.Context, log *slog.Logger, brokers []string, group, top
 		fetches.EachPartition(func(p kgo.FetchTopicPartition) {
 			leases[partition{p.Topic, p.Partition}] = owned.lease(p.Topic, p.Partition)
 		})
+		npending := 0
+		lastFlush := time.Now()
+		flush := func() {
+			snap := pend.snapshot()
+			// A fresh context: when the consumer is stopping ctx is already
+			// cancelled, and processed records should still be committed.
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+			defer cancel()
+			for _, e := range snap {
+				rec, l := e.rec, e.l
+				committed, err := owned.commitUnlessRevoked(l, func() error { return c.CommitRecords(cctx, rec) })
+				if err != nil {
+					log.WarnContext(l.ctx, "offset commit failed; the record may be redelivered", "offset", rec.Offset, "error", err)
+				}
+				if !committed {
+					log.InfoContext(l.ctx, "partition revoked before commit; record left for the new owner", "partition", rec.Partition, "offset", rec.Offset)
+				}
+			}
+			pend.clear(snap)
+			npending = 0
+			lastFlush = time.Now()
+		}
 		fetches.EachRecord(func(rec *kgo.Record) {
-			l := leases[partition{rec.Topic, rec.Partition}]
+			key := partition{rec.Topic, rec.Partition}
+			l := leases[key]
 			if l == nil || l.ctx.Err() != nil {
 				return // not ours any more; the new owner redelivers it
 			}
-			if !process(l.ctx, log, h, rec, dl) {
+			if dl != nil {
+				dl.sent = false
+			}
+			ok := process(l.ctx, log, h, rec, dl)
+			deadLettered := dl != nil && dl.sent
+			if !ok {
+				return
+			}
+			if cfg.batchSize > 0 {
+				pend.set(key, rec, l)
+				npending++
+				if deadLettered || npending >= cfg.batchSize || time.Since(lastFlush) >= maxCommitDelay {
+					flush()
+				}
 				return
 			}
 			committed, err := owned.commitIfOwned(l, func() error { return c.CommitRecords(ctx, rec) })
@@ -233,12 +392,15 @@ func Consume(ctx context.Context, log *slog.Logger, brokers []string, group, top
 				log.InfoContext(l.ctx, "partition revoked before commit; record left for the new owner", "partition", rec.Partition, "offset", rec.Offset)
 			}
 		})
+		flush()
 	}
 }
 
 // process calls h until it succeeds, or, with a dead-letter publisher, until the
 // record has been dead-lettered. It returns false if the lease context ends first
-// (revoked or shutting down), in which case nothing may be committed.
+// (revoked or shutting down) while the record has not succeeded. A handler that
+// succeeds returns true even if the lease ended meanwhile; whether that record
+// may be committed is the commit's own check.
 //
 // Each attempt runs in its own consumer span, a child of the span that published
 // the record (taken from the record's headers), and h receives that span's
@@ -273,11 +435,13 @@ func process(ctx context.Context, log *slog.Logger, h Handler, rec *kgo.Record, 
 			return false
 		}
 		span.End()
+		if err == nil {
+			// Success counts even if the lease ended while the handler ran; what
+			// may be committed is decided by the commit's own revoked check.
+			return true
+		}
 		if ctx.Err() != nil {
 			return false
-		}
-		if err == nil {
-			return true
 		}
 		log.ErrorContext(sctx, "processing failed, retrying", "topic", rec.Topic, "partition", rec.Partition, "offset", rec.Offset, "error", err)
 		select {

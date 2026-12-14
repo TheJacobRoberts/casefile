@@ -52,6 +52,9 @@ func run(log *slog.Logger) error {
 
 	brokers := config.List("KAFKA_BROKERS", []string{"localhost:9092"})
 	addr := config.String("HTTP_ADDR", ":8082")
+	// COMMIT_BATCH: records per offset commit (1 commits after every record).
+	// Zero, negative or non-numeric values silently become the default, 100.
+	commitBatch := config.Int("COMMIT_BATCH", 100)
 	ruleSet := rules.FromEnv()
 
 	for name, ok := range map[string]bool{
@@ -103,9 +106,10 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 2)
 	go func() { errc <- httpserver.Run(ctx, addr, httpserver.Instrument(reg, mux)) }()
 	go func() {
-		log.Info("scorer consuming", "topic", paymentsTopic, "group", consumerGroup, "rules", ruleSet)
+		log.Info("scorer consuming", "topic", paymentsTopic, "group", consumerGroup, "rules", ruleSet, "commit_batch", commitBatch)
 		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proc.Handle,
-			kafka.WithDeadLetterTopic(kafka.TopicPaymentsDLQ), kafka.WithMetrics(consumerMetrics))
+			kafka.WithDeadLetterTopic(kafka.TopicPaymentsDLQ), kafka.WithMetrics(consumerMetrics),
+			kafka.WithBatchedCommits(commitBatch))
 	}()
 	err = <-errc
 	stop()

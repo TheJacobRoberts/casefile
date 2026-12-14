@@ -50,6 +50,9 @@ func run(log *slog.Logger) error {
 	defer func() { _ = shutdownTracing(ctx) }()
 
 	addr := config.String("HTTP_ADDR", ":8081")
+	// COMMIT_BATCH: records per offset commit (1 commits after every record).
+	// Zero, negative or non-numeric values silently become the default, 100.
+	commitBatch := config.Int("COMMIT_BATCH", 100)
 	pool, err := db.Connect(ctx, config.String("DATABASE_URL", "postgres://casefile_app:casefile_app@localhost:5432/casefile"))
 	if err != nil {
 		return err
@@ -81,9 +84,10 @@ func run(log *slog.Logger) error {
 			errc <- err
 			return
 		}
-		log.Info("backoffice consuming", "topic", paymentsTopic, "group", consumerGroup)
+		log.Info("backoffice consuming", "topic", paymentsTopic, "group", consumerGroup, "commit_batch", commitBatch)
 		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proj.Handle,
-			kafka.WithDeadLetterTopic(kafka.TopicPaymentsDLQ), kafka.WithMetrics(consumerMetrics))
+			kafka.WithDeadLetterTopic(kafka.TopicPaymentsDLQ), kafka.WithMetrics(consumerMetrics),
+			kafka.WithBatchedCommits(commitBatch))
 	}()
 	err = <-errc
 	stop()

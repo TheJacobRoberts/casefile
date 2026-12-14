@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -24,6 +24,25 @@ seed-velocity-burst: ## Replay the velocity-burst scenario against the Compose s
 
 seed-background: ## Send 30s of synthetic background traffic to the Compose stack (make up first)
 	go run ./cmd/seed -duration 30s
+
+K6_IMAGE ?= grafana/k6:1.5.0
+COMPOSE_NETWORK ?= casefile_default
+# Settings are passed to the script (load/ingest.js documents them); RATE with
+# DURATION is shorthand for one step. Unset ones use the script's defaults.
+K6_ENV := $(foreach v,RATES STEP RAMP SLO_P99_MS MAX_ERR_RATE ABORT ACCOUNTS SUSPECT_FRAC SUSPECT_POOL SUSPECT_DEVICES PRE_VUS MAX_VUS,$(if $($(v)),-e $(v)=$($(v))))
+ifdef RATE
+K6_ENV += -e RATES=$(RATE)
+endif
+ifdef DURATION
+K6_ENV += -e STEP=$(DURATION)
+endif
+
+load: ## Load-test ingest with k6 in Docker on the Compose network; RATES=100,200 STEP=60 (or RATE=500 DURATION=120); summary in load/results (make up first, not part of verify)
+	mkdir -p load/results
+	docker run --rm --user "$$(id -u):$$(id -g)" --network $(COMPOSE_NETWORK) -v "$(CURDIR)/load:/load:ro" -v "$(CURDIR)/load/results:/results" $(K6_ENV) $(K6_IMAGE) run --quiet /load/ingest.js
+
+load-check: ## Syntax-check the k6 script with k6 inspect (needs Docker, not part of verify)
+	docker run --rm -v "$(CURDIR)/load:/load:ro" $(K6_IMAGE) inspect /load/ingest.js > /dev/null
 
 generate: ## Regenerate protobuf code with buf and query code with sqlc
 	go tool -modfile=go.tool.mod buf format --write
