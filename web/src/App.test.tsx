@@ -128,6 +128,21 @@ describe("case detail", () => {
           devices: [{ device_id: "dev-a", first_seen: "2026-01-02T09:59:00Z", last_seen: "2026-01-02T09:59:00Z" }],
           linked_accounts: [{ account_id: "acct-linked", shared_devices: ["dev-a", "dev-b"] }],
         });
+      case "/v1/cases/c1/recommendation":
+        return json({
+          recommendation: {
+            id: "r1",
+            case_id: "c1",
+            verdict: "fraud",
+            confidence: 0.8,
+            reasoning: "A run of small payments looks like card testing.",
+            evidence_ids: ["c1", "e1"],
+            model: "stub-triage-1",
+            prompt_version: "triage-v1",
+            created_by: "triage-agent",
+            created_at: "2026-01-02T10:00:30Z",
+          },
+        });
       case "/v1/cases/c1/actions":
         return json({
           actions: [
@@ -164,6 +179,15 @@ describe("case detail", () => {
     // Linked accounts and their shared devices.
     expect(screen.getByText(/acct-linked/)).toHaveTextContent("acct-linked, shared devices: dev-a, dev-b");
 
+    // The agent's recommendation, labelled as advice, with its evidence and provenance.
+    const advice = screen.getByRole("heading", { name: "Recommendation" }).closest("section")!;
+    expect(within(advice).getByText(/Advice from an AI model, not a decision/)).toBeInTheDocument();
+    expect(within(advice).getByText("Likely fraud")).toBeInTheDocument();
+    expect(within(advice).getByText(/confidence 80%/)).toBeInTheDocument();
+    expect(within(advice).getByText("A run of small payments looks like card testing.")).toBeInTheDocument();
+    expect(within(advice).getByText("c1, e1")).toBeInTheDocument();
+    expect(within(advice).getByText(/Model stub-triage-1, prompt triage-v1/)).toBeInTheDocument();
+
     // Actions, read only.
     expect(await screen.findByText(/freeze \(requested\)/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /approve|reject|reassign/i })).toBeNull();
@@ -174,6 +198,33 @@ describe("case detail", () => {
       expect(init.headers).toEqual({ Authorization: "Bearer dev-token-analyst-1" });
       expect(init.method).toBeUndefined();
     }
+  });
+
+  it("shows no confidence for a needs-manual-triage recommendation", async () => {
+    stub((url) => {
+      if (url.pathname.endsWith("/recommendation"))
+        return json({
+          recommendation: {
+            id: "r1",
+            case_id: "c1",
+            verdict: "needs_manual_triage",
+            confidence: 0,
+            reasoning: "The triage agent could not produce advice for this case.",
+            evidence_ids: [],
+            model: "stub-triage-1",
+            prompt_version: "triage-v1",
+            created_by: "triage-agent",
+            created_at: "2026-01-02T10:00:30Z",
+          },
+        });
+      return detail(url);
+    });
+    window.location.hash = "#/cases/c1";
+    render(<App />);
+    const advice = (await screen.findByRole("heading", { name: "Recommendation" })).closest("section")!;
+    expect(await within(advice).findByText("Needs manual triage")).toBeInTheDocument();
+    expect(within(advice).queryByText(/confidence/i)).toBeNull();
+    expect(within(advice).queryByText(/0%/)).toBeNull();
   });
 
   it("goes back to the queue", async () => {
@@ -188,6 +239,7 @@ describe("case detail", () => {
     stub((url) => {
       if (url.pathname.endsWith("/events")) return json({ events: [] });
       if (url.pathname.endsWith("/actions")) return json({ actions: [] });
+      if (url.pathname.endsWith("/recommendation")) return json({ recommendation: null });
       if (url.pathname.endsWith("/account"))
         return json({ account_id: "acct-9", status: "unknown", payments: [], devices: [], linked_accounts: [] });
       return json(kase);
@@ -198,6 +250,7 @@ describe("case detail", () => {
     expect(screen.getByText("No payments recorded.")).toBeInTheDocument();
     expect(screen.getByText("No linked accounts.")).toBeInTheDocument();
     expect(screen.getByText("No actions on this case.")).toBeInTheDocument();
+    expect(screen.getByText("No AI recommendation yet.")).toBeInTheDocument();
   });
 
   it("shows an error for the case and for a failing section independently", async () => {

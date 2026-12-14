@@ -55,6 +55,7 @@ function backend(init: { kase?: Partial<Case>; accountStatus?: string; actions?:
       if (p === "/v1/cases/c1/account")
         return json({ account_id: "acct-9", status: state.accountStatus, payments: [], devices: [], linked_accounts: [] });
       if (p === "/v1/cases/c1/actions") return json({ actions: state.actions });
+      if (p === "/v1/cases/c1/recommendation") return json({ recommendation: null });
       if (p === "/v1/actions") return json({ actions: state.actions.filter((a) => a.state === url.searchParams.get("state")) });
     }
     if (method === "PUT" && p === "/v1/cases/c1/assignee") {

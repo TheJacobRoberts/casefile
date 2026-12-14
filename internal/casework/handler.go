@@ -263,6 +263,7 @@ type Deps struct {
 	Accounts AccountReader
 	Actions  Actions
 	Workflow ActionWorkflow
+	Recs     Recommendations
 	Auth     Authenticator
 	Profiles ProfileReader
 	Denials  DenialRecorder
@@ -285,7 +286,7 @@ func NewPostgresHandlerWithCap(pool *pgxpool.Pool, log *slog.Logger, reg metrics
 	store := NewPostgresStore(pool)
 	// Registered with the handler so every backoffice process exports it.
 	reg.MustRegister(NewOpenCasesCollector(pool, log))
-	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Auth: identity.NewStore(pool), Profiles: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
+	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Recs: store, Auth: identity.NewStore(pool), Profiles: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
 }
 
 type api struct {
@@ -309,6 +310,9 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("POST /v1/cases/{id}/reopen", a.authenticated("", a.postReopen))
 	mux.HandleFunc("GET /v1/cases/{id}/actions", a.authenticated(authz.OpViewCase, a.listCaseActions))
 	mux.HandleFunc("POST /v1/cases/{id}/actions", a.authenticated("", a.postAction))
+	mux.HandleFunc("GET /v1/cases/{id}/recommendation", a.authenticated(authz.OpViewCase, a.getRecommendation))
+	mux.HandleFunc("POST /v1/cases/{id}/recommendation", a.authenticated("", a.postRecommendation))
+	mux.HandleFunc("POST /v1/cases/{id}/tool-calls", a.authenticated("", a.postToolCall))
 	mux.HandleFunc("GET /v1/actions", a.authenticated(authz.OpViewCase, a.listActions))
 	mux.HandleFunc("POST /v1/actions/{id}/approve", a.authenticated("", a.postApprove))
 	mux.HandleFunc("POST /v1/actions/{id}/reject", a.authenticated("", a.postReject))

@@ -146,6 +146,31 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # The triage agent: consumes cases.events and writes a recommendation for each
+  # new case through the backoffice API, with the DEVELOPMENT ONLY agent token
+  # (devusers.TriageAgent). The model is the deterministic stub; no live API.
+  triage-agent:
+    build:
+      context: .
+      args:
+        SERVICE: triage-agent
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      KAFKA_BROKERS: redpanda:29092
+      BACKOFFICE_URL: http://backoffice:8081
+      AGENT_TOKEN: dev-token-triage-agent
+      TRIAGE_MODEL: stub
+      HTTP_ADDR: ":8084"
+    ports:
+      - "8084:8084"
+    depends_on:
+      jaeger:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      backoffice:
+        condition: service_started
+
   # Publishes the transactional outbox (case-created events) to cases.events.
   outbox-relay:
     # Run exits if its Postgres session is lost; restart to retake the lock.

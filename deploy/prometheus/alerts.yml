@@ -75,7 +75,7 @@ groups:
           severity: warning
         annotations:
           summary: "Group {{ $labels.group }} dead-lettered records from {{ $labels.topic }}"
-          description: "Group {{ $labels.group }} moved {{ $value | printf \"%.0f\" }} record(s) from {{ $labels.topic }} to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so they were skipped, not scored) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+          description: "Group {{ $labels.group }} moved {{ $value | printf \"%.0f\" }} record(s) from {{ $labels.topic }} to the dead-letter topic in the last 10 minutes. They could not be processed (malformed, so this group skipped them) and wait in {{ $labels.topic }}.dlq for a person to inspect and replay them. Consumption continues."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
 
       - alert: DeadLetterBurst
@@ -87,7 +87,7 @@ groups:
           severity: critical
         annotations:
           summary: "Group {{ $labels.group }} is dead-lettering {{ $labels.topic }} in bulk"
-          description: "Group {{ $labels.group }} dead-lettered {{ $value | printf \"%.0f\" }} records from {{ $labels.topic }} in 5 minutes. A few bad records are a one-off; this many means something is producing records the consumer cannot read (a contract or deploy change), so payments are not being scored or projected even though lag stays near 0."
+          description: "Group {{ $labels.group }} dead-lettered {{ $value | printf \"%.0f\" }} records from {{ $labels.topic }} in 5 minutes. A few bad records are a one-off; this many means something is producing records the consumer cannot read (a contract or deploy change), so this group is not processing the records on {{ $labels.topic }} even though lag stays near 0."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md#a-burst-of-dead-letters
 
   - name: lag-reporting
@@ -108,12 +108,14 @@ groups:
           absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer"})
           or
           absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="backoffice-account-context"})
+          or
+          absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="triage-agent"})
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "No consumer lag is being reported for group {{ $labels.group }}"
-          description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group {{ $labels.group }}, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The two groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+          description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group {{ $labels.group }}, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is not in LAG_GROUPS, or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
 
       - alert: TargetDown

@@ -91,14 +91,14 @@ func TestTokensAreStoredHashedAndAppRoleCannotWriteUsers(t *testing.T) {
 			t.Fatal(err)
 		}
 		n++
-		for _, u := range devusers.All {
+		for _, u := range append(append([]devusers.User{}, devusers.All...), devusers.Services...) {
 			if strings.Contains(h, u.Token) {
 				t.Errorf("token %q stored in the clear", u.Token)
 			}
 		}
 	}
-	if n != len(devusers.All) {
-		t.Errorf("%d tokens stored, want %d", n, len(devusers.All))
+	if want := len(devusers.All) + len(devusers.Services); n != want {
+		t.Errorf("%d tokens stored, want %d", n, want)
 	}
 	for _, stmt := range []string{
 		"INSERT INTO users (tenant_id, id, display_name, role) VALUES ('northwind-pay', 'x', 'X', 'admin')",

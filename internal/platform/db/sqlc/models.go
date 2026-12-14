@@ -105,6 +105,20 @@ type ProcessedEvent struct {
 	ProcessedAt pgtype.Timestamptz `json:"processed_at"`
 }
 
+type Recommendation struct {
+	ID            uuid.UUID          `json:"id"`
+	TenantID      string             `json:"tenant_id"`
+	CaseID        uuid.UUID          `json:"case_id"`
+	Verdict       string             `json:"verdict"`
+	Confidence    float64            `json:"confidence"`
+	Reasoning     string             `json:"reasoning"`
+	EvidenceIds   []byte             `json:"evidence_ids"`
+	Model         string             `json:"model"`
+	PromptVersion string             `json:"prompt_version"`
+	CreatedBy     string             `json:"created_by"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type User struct {
 	TenantID    string             `json:"tenant_id"`
 	ID          string             `json:"id"`

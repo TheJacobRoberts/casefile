@@ -95,13 +95,26 @@ func (r *PostgresStore) act(ctx context.Context, actor authz.Actor, id uuid.UUID
 // check still precedes every write. A nil resolve uses the case's assignee.
 func (r *PostgresStore) actOn(ctx context.Context, actor authz.Actor, id uuid.UUID, op authz.Operation, attempted map[string]any,
 	resolve func(tx pgx.Tx, row sqlc.Case) (authz.Target, error), fn func(tx pgx.Tx, row sqlc.Case) error) error {
+	return r.actLocked(ctx, false, actor, id, op, attempted, resolve, fn)
+}
+
+// actLocked is actOn with a choice of lock on the case row: FOR UPDATE, or with
+// light FOR KEY SHARE, for an action that writes only an audit entry and so
+// needs the case to exist but not to be held against other writers.
+func (r *PostgresStore) actLocked(ctx context.Context, light bool, actor authz.Actor, id uuid.UUID, op authz.Operation, attempted map[string]any,
+	resolve func(tx pgx.Tx, row sqlc.Case) (authz.Target, error), fn func(tx pgx.Tx, row sqlc.Case) error) error {
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	row, err := sqlc.New(tx).GetCaseForUpdate(ctx, sqlc.GetCaseForUpdateParams{TenantID: tenant.NorthwindPay, ID: id})
+	var row sqlc.Case
+	if light {
+		row, err = sqlc.New(tx).GetCaseForKeyShare(ctx, sqlc.GetCaseForKeyShareParams{TenantID: tenant.NorthwindPay, ID: id})
+	} else {
+		row, err = sqlc.New(tx).GetCaseForUpdate(ctx, sqlc.GetCaseForUpdateParams{TenantID: tenant.NorthwindPay, ID: id})
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

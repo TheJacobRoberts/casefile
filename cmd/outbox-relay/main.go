@@ -61,8 +61,10 @@ func run(log *slog.Logger) error {
 	}
 	// The dead-letter topic is created here too so its size can be reported
 	// before any consumer has dead-lettered anything.
-	if err := kafka.EnsureDeadLetterTopic(ctx, log, brokers, kafka.TopicPaymentsDLQ); err != nil {
-		return err
+	for _, dlq := range []string{kafka.TopicPaymentsDLQ, kafka.TopicCasesDLQ} {
+		if err := kafka.EnsureDeadLetterTopic(ctx, log, brokers, dlq); err != nil {
+			return err
+		}
 	}
 	// The producer has no default topic: every row names its own.
 	prod, err := kafka.NewProducer(brokers, "", config.Duration("PUBLISH_TIMEOUT", 5*time.Second))
@@ -85,7 +87,9 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer lag.Close()
-	lag.WatchSize(reg, kafka.TopicPaymentsDLQ)
+	// cases.events is watched too, for the triage agent's group.
+	lag.AlsoWatch(config.String("LAG_CASES_TOPIC", kafka.TopicCasesEvents), config.List("LAG_CASES_GROUPS", []string{"triage-agent"})...)
+	lag.WatchSize(reg, kafka.TopicPaymentsDLQ, kafka.TopicCasesDLQ)
 	go lag.Run(ctx, log, config.Duration("LAG_POLL_INTERVAL", 5*time.Second))
 
 	mux := http.NewServeMux()

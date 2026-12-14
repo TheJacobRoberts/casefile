@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/TheJacobRoberts/casefile/internal/platform/authz"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
@@ -15,10 +14,10 @@ import (
 // have, so run it as the owner role.
 func LoadDevUsers(ctx context.Context, db sqlc.DBTX) error {
 	q := sqlc.New(db)
-	for _, u := range devusers.All {
+	for _, u := range append(append([]devusers.User{}, devusers.All...), devusers.Services...) {
 		err := q.UpsertUser(ctx, sqlc.UpsertUserParams{
 			TenantID: tenant.NorthwindPay, ID: u.ID, DisplayName: u.DisplayName,
-			Kind: string(authz.KindHuman), Role: string(u.Role),
+			Kind: string(u.ActorKind()), Role: string(u.Role),
 		})
 		if err != nil {
 			return fmt.Errorf("load dev user %s: %w", u.ID, err)

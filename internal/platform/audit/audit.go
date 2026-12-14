@@ -36,6 +36,12 @@ const (
 	ActionApproved         = "action.approved"
 	ActionRejected         = "action.rejected"
 	ActionExecuted         = "action.executed"
+
+	// ActionRecommendationWritten is the triage agent storing its advice;
+	// ActionAgentToolCalled is one of its tool calls (input, output, model name
+	// and prompt version in After).
+	ActionRecommendationWritten = "recommendation.written"
+	ActionAgentToolCalled       = "agent.tool_called"
 )
 
 // Entry is one audit record. Before and After are marshalled to JSON; nil means
@@ -73,6 +79,12 @@ func ActionTarget(id string) string { return "action:" + id }
 func Denial(actor authz.Actor, op authz.Operation, target, reason string, attempted map[string]any) Entry {
 	after := map[string]any{"operation": string(op), "reason": reason}
 	for k, v := range attempted {
+		// "operation" and "reason" are the denial's own. A caller's value under
+		// either name (a decision's reason) is kept as attempted_<name>, not
+		// allowed to overwrite them.
+		if _, taken := after[k]; taken {
+			k = "attempted_" + k
+		}
 		after[k] = v
 	}
 	return Entry{Actor: actor.ID, ActorKind: actor.Kind, Action: ActionPermissionDenied, Target: target, After: after}

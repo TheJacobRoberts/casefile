@@ -67,3 +67,17 @@ export interface Me {
   role: string;
   kind: string;
 }
+
+// The triage agent's advice on a case. It is advice only: it never acts.
+export interface Recommendation {
+  id: string;
+  case_id: string;
+  verdict: "fraud" | "legitimate" | "needs_manual_triage";
+  confidence: number;
+  reasoning: string;
+  evidence_ids: string[];
+  model: string;
+  prompt_version: string;
+  created_by: string;
+  created_at: string;
+}

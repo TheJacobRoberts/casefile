@@ -2,7 +2,7 @@ import { CaseControls } from "./CaseControls";
 import { useState } from "react";
 import { useMe } from "./me";
 import { formatAmount, formatTime, ruleLabel } from "./format";
-import type { AccountContext, Case, CaseAction, CaseEvent } from "./types";
+import type { AccountContext, Case, CaseAction, CaseEvent, Recommendation } from "./types";
 import { useApi, type Remote } from "./useApi";
 
 const EVENT_LABELS: Record<string, string> = {
@@ -17,6 +17,13 @@ const EVENT_LABELS: Record<string, string> = {
   action_approved: "Action approved",
   action_rejected: "Action rejected",
   action_executed: "Action executed",
+  recommendation: "AI recommendation (advice only)",
+};
+
+const VERDICT_LABELS: Record<string, string> = {
+  fraud: "Likely fraud",
+  legitimate: "Likely legitimate",
+  needs_manual_triage: "Needs manual triage",
 };
 
 export function eventLabel(type: string): string {
@@ -68,6 +75,7 @@ export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
   const events = useApi<{ events: CaseEvent[] }>(`${base}/events`, reload);
   const account = useApi<AccountContext>(`${base}/account`, reload);
   const actions = useApi<{ actions: CaseAction[] }>(`${base}/actions`, reload);
+  const recommendation = useApi<{ recommendation: Recommendation | null }>(`${base}/recommendation`, reload);
 
   return (
     <article>
@@ -116,6 +124,39 @@ export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
           onChanged={() => setReload((n) => n + 1)}
         />
       )}
+
+      <Section
+        title="Recommendation"
+        remote={recommendation}
+        isEmpty={(d) => !d.recommendation}
+        emptyText="No AI recommendation yet."
+      >
+        {(d) => {
+          const r = d.recommendation as Recommendation;
+          return (
+            <>
+              <p>
+                <em>Advice from an AI model, not a decision. The decision is yours; it cannot act on the account.</em>
+              </p>
+              <p>
+                <strong>{VERDICT_LABELS[r.verdict] ?? r.verdict}</strong>
+                {r.verdict !== "needs_manual_triage" && <>, confidence {Math.round(r.confidence * 100)}%</>}
+              </p>
+              <p>{r.reasoning}</p>
+              {r.evidence_ids.length > 0 && (
+                <p>
+                  Evidence cited: <code>{r.evidence_ids.join(", ")}</code>
+                </p>
+              )}
+              <p>
+                <small>
+                  Model {r.model}, prompt {r.prompt_version}, written {formatTime(r.created_at)}
+                </small>
+              </p>
+            </>
+          );
+        }}
+      </Section>
 
       <Section
         title="Timeline"

@@ -27,6 +27,9 @@ const (
 	TypeActionApproved  = "action_approved"
 	TypeActionRejected  = "action_rejected"
 	TypeActionExecuted  = "action_executed"
+
+	// TypeRecommendation is the triage agent's advice, never a decision.
+	TypeRecommendation = "recommendation"
 )
 
 // SystemActor is the actor recorded for entries the scorer writes.

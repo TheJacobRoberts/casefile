@@ -133,6 +133,36 @@ func (q *Queries) GetCase(ctx context.Context, arg GetCaseParams) (Case, error) 
 	return i, err
 }
 
+const getCaseForKeyShare = `-- name: GetCaseForKeyShare :one
+SELECT id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at FROM cases WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE
+`
+
+type GetCaseForKeyShareParams struct {
+	TenantID string    `json:"tenant_id"`
+	ID       uuid.UUID `json:"id"`
+}
+
+// Pins the case row (it cannot be deleted or have its key changed) without
+// blocking the scorer, whose updates take FOR NO KEY UPDATE-level locks (it still
+// waits for a FOR UPDATE holder). For writers that only insert an audit row about the case.
+func (q *Queries) GetCaseForKeyShare(ctx context.Context, arg GetCaseForKeyShareParams) (Case, error) {
+	row := q.db.QueryRow(ctx, getCaseForKeyShare, arg.TenantID, arg.ID)
+	var i Case
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.AccountID,
+		&i.Rule,
+		&i.Score,
+		&i.Status,
+		&i.Resolution,
+		&i.Assignee,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getCaseForUpdate = `-- name: GetCaseForUpdate :one
 SELECT id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at FROM cases WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `

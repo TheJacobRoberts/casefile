@@ -18,7 +18,6 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/casework"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/devusers"
-	"github.com/TheJacobRoberts/casefile/internal/platform/identity"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/testsupport"
 )
@@ -242,6 +241,11 @@ func TestSelfApprovalAndAnalystApprovalRefusedAndAudited(t *testing.T) {
 		denials[1].Actor != "analyst-2" || denials[2].After["operation"] != "reject" {
 		t.Fatalf("denials = %+v", denials)
 	}
+	// The denial's own reason is kept, and the caller's decision reason sits beside
+	// it instead of overwriting it.
+	if r, _ := denials[0].After["reason"].(string); !strings.Contains(r, "may not approve an action they requested") || denials[0].After["attempted_reason"] != "me again" {
+		t.Errorf("denial after = %+v, want the denial reason and attempted_reason", denials[0].After)
+	}
 	// Still pending; another lead-level user (admin) can approve it.
 	if status, _, body := e.decide(t, "approve", a.ID, devusers.Admin, "ok"); status != http.StatusOK {
 		t.Fatalf("admin approve: %d %s", status, body)
@@ -298,40 +302,42 @@ func TestNonsenseRequestsAndValidation(t *testing.T) {
 	}
 }
 
-// The agent's service credentials are refused on every action endpoint, and the
-// refusals are audited.
+// The agent's service credentials (the real dev agent identity, loaded like every
+// dev user) are refused on every action, approval and case-change endpoint, and
+// the refusals are audited as agent entries. It may still read.
 func TestAgentCredentialsRefusedOnActionEndpoints(t *testing.T) {
-	if testing.Short() {
-		t.Skip("integration test needs Docker")
-	}
-	app, owner := testsupport.PostgresWithOwner(t)
-	srv := httptest.NewServer(casework.NewPostgresHandler(app, logging.New(io.Discard, "test"), prometheus.NewRegistry()))
-	t.Cleanup(srv.Close)
+	e := newWorkflowEnv(t)
 	ctx := context.Background()
-	if _, err := owner.Exec(ctx, `INSERT INTO users (tenant_id, id, display_name, kind, role) VALUES ('northwind-pay', 'triage-agent', 'Agent', 'agent', 'service')`); err != nil {
-		t.Fatal(err)
-	}
-	const token = "agent-test-token"
-	if _, err := owner.Exec(ctx, `INSERT INTO user_tokens (token_hash, tenant_id, user_id) VALUES ($1, 'northwind-pay', 'triage-agent')`, identity.HashToken(token)); err != nil {
-		t.Fatal(err)
-	}
-	id := openCase(t, sqlc.New(app), "acc-1")
-	a, err := sqlc.New(app).InsertAction(ctx, sqlc.InsertActionParams{TenantID: "northwind-pay", CaseID: uuid.MustParse(id), AccountID: "acc-1", Kind: "freeze", RequestedBy: "analyst-1"})
+	token := devusers.TriageAgent.Token
+	id := openCase(t, e.q, "acc-1")
+	a, err := e.q.InsertAction(ctx, sqlc.InsertActionParams{TenantID: "northwind-pay", CaseID: uuid.MustParse(id), AccountID: "acc-1", Kind: "freeze", RequestedBy: "analyst-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, body := range map[string]string{
-		"/v1/cases/" + id + "/actions":              `{"kind":"freeze"}`,
-		"/v1/actions/" + a.ID.String() + "/approve": `{"reason":"x"}`,
-		"/v1/actions/" + a.ID.String() + "/reject":  `{"reason":"x"}`,
-	} {
-		if status, body := call(t, http.MethodPost, srv.URL+path, token, body); status != http.StatusForbidden {
-			t.Errorf("agent POST %s = %d %s, want 403", path, status, body)
+	attempts := []struct{ method, path, body string }{
+		{http.MethodPost, "/v1/cases/" + id + "/actions", `{"kind":"freeze"}`},
+		{http.MethodPost, "/v1/actions/" + a.ID.String() + "/approve", `{"reason":"x"}`},
+		{http.MethodPost, "/v1/actions/" + a.ID.String() + "/reject", `{"reason":"x"}`},
+		{http.MethodPut, "/v1/cases/" + id + "/assignee", `{"assignee":"analyst-1"}`},
+		{http.MethodPost, "/v1/cases/" + id + "/comments", `{"text":"hello"}`},
+		{http.MethodPost, "/v1/cases/" + id + "/close", `{"resolution":"fraud"}`},
+		{http.MethodPost, "/v1/cases/" + id + "/reopen", `{}`},
+	}
+	for _, at := range attempts {
+		if status, body := call(t, at.method, e.url+at.path, token, at.body); status != http.StatusForbidden {
+			t.Errorf("agent %s %s = %d %s, want 403", at.method, at.path, status, body)
 		}
 	}
 	var n int
-	if err := app.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'permission.denied' AND actor = 'triage-agent' AND actor_kind = 'agent'`).Scan(&n); err != nil || n != 3 {
-		t.Errorf("agent denials audited = %d, %v; want 3", n, err)
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'permission.denied' AND actor = 'triage-agent' AND actor_kind = 'agent'`).Scan(&n); err != nil || n != len(attempts) {
+		t.Errorf("agent denials audited = %d, %v; want %d", n, err, len(attempts))
+	}
+	// Nothing changed.
+	if status, body := call(t, http.MethodGet, e.url+"/v1/cases/"+id, token, ""); status != http.StatusOK || !strings.Contains(body, `"status":"open"`) {
+		t.Errorf("agent read: %d %s", status, body)
+	}
+	if status, body := call(t, http.MethodGet, e.url+"/v1/me", token, ""); status != http.StatusOK || !strings.Contains(body, `"kind":"agent"`) {
+		t.Errorf("agent /v1/me: %d %s", status, body)
 	}
 }
 

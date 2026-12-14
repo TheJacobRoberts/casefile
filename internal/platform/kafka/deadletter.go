@@ -24,6 +24,13 @@ import (
 // once however many groups dead-lettered it.
 const TopicPaymentsDLQ = "payments.events.dlq"
 
+// TopicCasesDLQ is the same for cases.events (the triage agent's consumer). It
+// follows the payments one in every respect: infinite retention, the dlq.*
+// headers, replay by hand with
+// cmd/dlq-replay -topic cases.events.dlq -allow-topic cases.events (the replay
+// tool refuses any source topic but payments.events unless it is allowed).
+const TopicCasesDLQ = "cases.events.dlq"
+
 // Headers the dead-letter path adds. The original record's own headers are kept
 // byte for byte, so these all share the "dlq." prefix, which the replay tool
 // strips.

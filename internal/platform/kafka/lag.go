@@ -31,7 +31,7 @@ import (
 type LagMonitor struct {
 	adm         *kadm.Client
 	client      *kgo.Client
-	groups      []string
+	watches     []watch
 	topic       string
 	lag         *prometheus.GaugeVec
 	lastSuccess *prometheus.GaugeVec
@@ -41,6 +41,9 @@ type LagMonitor struct {
 	sizeFailed  *prometheus.CounterVec
 }
 
+// watch is one consumer group on one topic.
+type watch struct{ topic, group string }
+
 // NewLagMonitor registers the lag metrics on reg and connects (lazily) to brokers.
 // Close it when done.
 func NewLagMonitor(reg prometheus.Registerer, brokers []string, topic string, groups ...string) (*LagMonitor, error) {
@@ -49,7 +52,7 @@ func NewLagMonitor(reg prometheus.Registerer, brokers []string, topic string, gr
 		return nil, fmt.Errorf("create kafka client: %w", err)
 	}
 	m := &LagMonitor{
-		adm: kadm.NewClient(c), client: c, groups: groups, topic: topic,
+		adm: kadm.NewClient(c), client: c, topic: topic,
 		lag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "kafka_consumer_group_lag",
 			Help: "Records between the partition's high watermark and the consumer group's committed offset.",
@@ -64,10 +67,17 @@ func NewLagMonitor(reg prometheus.Registerer, brokers []string, topic string, gr
 		}, []string{"group", "topic"}),
 	}
 	reg.MustRegister(m.lag, m.lastSuccess, m.pollsFailed)
+	m.AlsoWatch(topic, groups...)
+	return m, nil
+}
+
+// AlsoWatch adds groups consuming another topic (the metrics' topic label tells
+// them apart). Call it before Run.
+func (m *LagMonitor) AlsoWatch(topic string, groups ...string) {
 	for _, g := range groups {
+		m.watches = append(m.watches, watch{topic, g})
 		m.pollsFailed.WithLabelValues(g, topic)
 	}
-	return m, nil
 }
 
 // WatchSize also exports how many records each of topics holds (end minus start
@@ -99,11 +109,11 @@ func (m *LagMonitor) Close() { m.client.Close() }
 // rises; the first error is returned after all groups have been tried.
 func (m *LagMonitor) Poll(ctx context.Context) error {
 	var first error
-	for _, g := range m.groups {
-		if err := m.poll(ctx, g); err != nil {
-			m.pollsFailed.WithLabelValues(g, m.topic).Inc()
+	for _, w := range m.watches {
+		if err := m.poll(ctx, w); err != nil {
+			m.pollsFailed.WithLabelValues(w.group, w.topic).Inc()
 			if first == nil {
-				first = fmt.Errorf("group %s: %w", g, err)
+				first = fmt.Errorf("group %s on %s: %w", w.group, w.topic, err)
 			}
 		}
 	}
@@ -142,37 +152,38 @@ func (m *LagMonitor) pollSize(ctx context.Context, topic string) error {
 	return nil
 }
 
-func (m *LagMonitor) poll(ctx context.Context, group string) error {
-	ends, err := m.adm.ListEndOffsets(ctx, m.topic)
+func (m *LagMonitor) poll(ctx context.Context, w watch) error {
+	group, topic := w.group, w.topic
+	ends, err := m.adm.ListEndOffsets(ctx, topic)
 	if err != nil {
 		return fmt.Errorf("list end offsets: %w", err)
 	}
 	if err := ends.Error(); err != nil {
 		return fmt.Errorf("list end offsets: %w", err)
 	}
-	starts, err := m.adm.ListStartOffsets(ctx, m.topic)
+	starts, err := m.adm.ListStartOffsets(ctx, topic)
 	if err != nil {
 		return fmt.Errorf("list start offsets: %w", err)
 	}
 	if err := starts.Error(); err != nil {
 		return fmt.Errorf("list start offsets: %w", err)
 	}
-	committed, err := m.adm.FetchOffsetsForTopics(ctx, group, m.topic)
+	committed, err := m.adm.FetchOffsetsForTopics(ctx, group, topic)
 	if err != nil {
 		return fmt.Errorf("fetch committed offsets: %w", err)
 	}
 	ends.Each(func(end kadm.ListedOffset) {
 		from := int64(0)
-		if s, ok := starts.Lookup(m.topic, end.Partition); ok {
+		if s, ok := starts.Lookup(topic, end.Partition); ok {
 			from = s.Offset
 		}
-		if c, ok := committed.Lookup(m.topic, end.Partition); ok && c.Err == nil && c.At >= 0 {
+		if c, ok := committed.Lookup(topic, end.Partition); ok && c.Err == nil && c.At >= 0 {
 			from = c.At
 		}
 		lag := max(end.Offset-from, 0)
-		m.lag.WithLabelValues(group, m.topic, strconv.Itoa(int(end.Partition))).Set(float64(lag))
+		m.lag.WithLabelValues(group, topic, strconv.Itoa(int(end.Partition))).Set(float64(lag))
 	})
-	m.lastSuccess.WithLabelValues(group, m.topic).SetToCurrentTime()
+	m.lastSuccess.WithLabelValues(group, topic).SetToCurrentTime()
 	return nil
 }
 

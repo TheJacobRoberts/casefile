@@ -72,3 +72,38 @@ func TestLagMonitorReflectsUnconsumedRecords(t *testing.T) {
 		t.Errorf("poll failures = %v, want 0", got)
 	}
 }
+
+// AlsoWatch adds groups on a second topic to the same monitor, reported under
+// their own topic label.
+func TestLagMonitorWatchesASecondTopic(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test needs Docker")
+	}
+	brokers := testsupport.Redpanda(t)
+	first, second := testsupport.Topic("lag.first"), testsupport.Topic("lag.second")
+	ctx := context.Background()
+	for _, topic := range []string{first, second} {
+		if err := kafka.EnsureTopic(ctx, brokers, topic, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := prometheus.NewRegistry()
+	mon, err := kafka.NewLagMonitor(reg, brokers, first, "g1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mon.Close()
+	mon.AlsoWatch(second, "g2")
+
+	produce(t, brokers, first, 1, 2)
+	produce(t, brokers, second, 1, 5)
+	if err := mon.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := testsupport.MetricValue(t, reg, "kafka_consumer_group_lag", map[string]string{"group": "g1", "topic": first, "partition": "0"}); got != 2 {
+		t.Errorf("g1 lag on %s = %v, want 2", first, got)
+	}
+	if got := testsupport.MetricValue(t, reg, "kafka_consumer_group_lag", map[string]string{"group": "g2", "topic": second, "partition": "0"}); got != 5 {
+		t.Errorf("g2 lag on %s = %v, want 5", second, got)
+	}
+}

@@ -56,6 +56,12 @@ RETURNING *;
 -- cannot interleave with another assignment.
 SELECT * FROM cases WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
+-- name: GetCaseForKeyShare :one
+-- Pins the case row (it cannot be deleted or have its key changed) without
+-- blocking the scorer, whose updates take FOR NO KEY UPDATE-level locks (it still
+-- waits for a FOR UPDATE holder). For writers that only insert an audit row about the case.
+SELECT * FROM cases WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE;
+
 -- name: AssignCase :one
 UPDATE cases
 SET assignee = sqlc.arg(assignee), updated_at = now()

@@ -11,8 +11,10 @@ import "github.com/TheJacobRoberts/casefile/internal/platform/authz"
 type User struct {
 	ID          string
 	DisplayName string
-	Role        authz.Role
-	Token       string
+	// Kind is what the user is; the zero value means a human.
+	Kind  authz.ActorKind
+	Role  authz.Role
+	Token string
 }
 
 // The fixture users, loaded by the migrate command when SEED_DEV_USERS=true
@@ -23,6 +25,24 @@ var (
 	Lead     = User{ID: "lead-1", DisplayName: "Test Lead One", Role: authz.RoleLead, Token: "dev-token-lead-1"}
 	Admin    = User{ID: "admin-1", DisplayName: "Test Admin One", Role: authz.RoleAdmin, Token: "dev-token-admin-1"}
 
-	// All is every fixture user.
+	// TriageAgent is the triage agent's service identity: an agent actor with the
+	// service role, which may only view cases and write recommendations. Its token
+	// is public like the rest, so it too must never be loaded into a real
+	// environment. The triage service reads it from AGENT_TOKEN, defaulting to this.
+	TriageAgent = User{ID: "triage-agent", DisplayName: "Triage Agent", Kind: authz.KindAgent, Role: authz.RoleService, Token: "dev-token-triage-agent"}
+
+	// All is every fixture human user (the ones who can hold a case and sign in to
+	// the UI).
 	All = []User{Analyst1, Analyst2, Lead, Admin}
+
+	// Services is every fixture service identity.
+	Services = []User{TriageAgent}
 )
+
+// ActorKind returns u's kind, treating the zero value as human.
+func (u User) ActorKind() authz.ActorKind {
+	if u.Kind == "" {
+		return authz.KindHuman
+	}
+	return u.Kind
+}

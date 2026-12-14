@@ -106,6 +106,19 @@ docker compose exec redpanda rpk topic alter-config payments.events.dlq --set re
 
 Trimming the topic after everything is dealt with is a deliberate manual act, not automatic.
 
+## The triage agent's DLQ (`cases.events.dlq`)
+
+The triage agent (group `triage-agent`) dead-letters records of `cases.events` that can never be handled: not a valid `CaseEvent`, a `case_id` that is not a UUID, a `tenant_id` other than this deployment's, or a case the backoffice answers `case not found` for (checked on the first call of a run only). Everything above applies with these differences: the topic is `cases.events.dlq`, `dlq.consumer-group` is `triage-agent`, the alert's `group` and `topic` labels name it (`topic="cases.events"`), and a case that never got a recommendation is the effect (no scoring is lost). The topic has the same infinite retention and is created by the agent and by outbox-relay; `kafka_topic_records{topic="cases.events.dlq"}` is its size.
+
+Replay needs the topic and an allowlist entry, because the replay tool only republishes to `payments.events` by default and refuses anything else:
+
+```
+go run ./cmd/dlq-replay -topic cases.events.dlq -allow-topic cases.events                # dry run
+go run ./cmd/dlq-replay -topic cases.events.dlq -allow-topic cases.events -execute
+```
+
+Replaying a case event is safe: the agent stores at most one recommendation per case, so a case that already has one is skipped without calling the model.
+
 ## When the DLQ publish itself fails
 
 If the broker rejects or times out the dead-letter publish, the consumer does **not** commit and keeps retrying the publish once a second (`dead-letter publish failed, retrying` in the log). That looks like the old stall: `ConsumerLagGrowing`, `ConsumerLagHigh`, no `kafka_consumer_dead_lettered_total` increase. Fix Kafka (`docker compose ps redpanda`) and it resolves on its own. If the DLQ topic cannot be fixed, use the manual capture-and-skip fallback in `docs/runbooks/consumer-lag.md` (section "Poison event, fallback").
