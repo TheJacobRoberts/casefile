@@ -20,7 +20,7 @@ import (
 // and timed, with the metrics registered on reg. Server reflection is enabled
 // so tools such as grpcurl work without proto files; register services on the
 // returned server before calling Run.
-func New(reg *prometheus.Registry, opts ...grpc.ServerOption) *grpc.Server {
+func New(reg prometheus.Registerer, opts ...grpc.ServerOption) *grpc.Server {
 	reqs := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "grpc_server_requests_total",
 		Help: "gRPC requests by method and status code.",

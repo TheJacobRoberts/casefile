@@ -325,6 +325,7 @@ func (a *api) postClose(w http.ResponseWriter, r *http.Request, actor authz.Acto
 		a.writeActionError(r.Context(), w, "close case", err)
 		return
 	}
+	a.metrics.caseClosed(c)
 	writeJSON(w, http.StatusOK, c)
 }
 

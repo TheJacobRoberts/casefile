@@ -1,0 +1,19 @@
+# Prometheus for the local Compose stack. Every service serves /metrics on its
+# HTTP port; the job name is the service name and is used by the dashboards.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: ingest
+    static_configs:
+      - targets: ["ingest:8080"]
+  - job_name: scorer
+    static_configs:
+      - targets: ["scorer:8082"]
+  - job_name: backoffice
+    static_configs:
+      - targets: ["backoffice:8081"]
+  - job_name: outbox-relay
+    static_configs:
+      - targets: ["outbox-relay:8083"]

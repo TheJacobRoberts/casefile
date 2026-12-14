@@ -51,6 +51,7 @@ func (g *GRPCServer) Register(s grpc.ServiceRegistrar) {
 func (g *GRPCServer) SubmitPayment(ctx context.Context, in *paymentsv1.SubmitPaymentRequest) (*paymentsv1.SubmitPaymentResponse, error) {
 	var key string
 	if vals := metadata.ValueFromIncomingContext(ctx, IdempotencyKeyMetadata); len(vals) > 1 {
+		g.svc.CountInvalid(TransportGRPC)
 		return nil, status.Error(codes.InvalidArgument, "exactly one "+IdempotencyKeyMetadata+" metadata entry is allowed")
 	} else if len(vals) == 1 {
 		key = vals[0]
@@ -67,6 +68,7 @@ func (g *GRPCServer) SubmitPayment(ctx context.Context, in *paymentsv1.SubmitPay
 			// Never submit with the timestamp silently dropped. Report it
 			// together with the other invalid fields.
 			fields := append(req.Validate(), FieldError{Field: "occurred_at", Message: "is not a valid timestamp"})
+			g.svc.CountInvalid(TransportGRPC)
 			return nil, validationStatus(fields)
 		}
 		t := ts.AsTime()
@@ -74,6 +76,7 @@ func (g *GRPCServer) SubmitPayment(ctx context.Context, in *paymentsv1.SubmitPay
 	}
 
 	res, err := g.svc.Submit(ctx, key, req)
+	g.svc.Count(TransportGRPC, res, err)
 	if err != nil {
 		return nil, g.mapError(ctx, err)
 	}

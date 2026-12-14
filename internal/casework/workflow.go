@@ -354,6 +354,7 @@ func (a *api) postAction(w http.ResponseWriter, r *http.Request, actor authz.Act
 		a.writeActionError(r.Context(), w, "request action", err)
 		return
 	}
+	a.metrics.actionRequested(act)
 	writeJSON(w, http.StatusCreated, act)
 }
 
@@ -390,6 +391,7 @@ func (a *api) decideAction(w http.ResponseWriter, r *http.Request, actor authz.A
 		a.writeActionError(r.Context(), w, "decide action", err)
 		return
 	}
+	a.metrics.actionDecided(act)
 	writeJSON(w, http.StatusOK, act)
 }
 

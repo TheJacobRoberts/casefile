@@ -76,6 +76,36 @@ func (q *Queries) CloseCase(ctx context.Context, arg CloseCaseParams) (Case, err
 	return i, err
 }
 
+const countUnclosedCasesByRule = `-- name: CountUnclosedCasesByRule :many
+SELECT rule, count(*) AS unclosed FROM cases WHERE status IN ('open', 'in_review') GROUP BY rule
+`
+
+type CountUnclosedCasesByRuleRow struct {
+	Rule     string `json:"rule"`
+	Unclosed int64  `json:"unclosed"`
+}
+
+// Open cases per rule across tenants, for the open-cases gauge.
+func (q *Queries) CountUnclosedCasesByRule(ctx context.Context) ([]CountUnclosedCasesByRuleRow, error) {
+	rows, err := q.db.Query(ctx, countUnclosedCasesByRule)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountUnclosedCasesByRuleRow
+	for rows.Next() {
+		var i CountUnclosedCasesByRuleRow
+		if err := rows.Scan(&i.Rule, &i.Unclosed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getCase = `-- name: GetCase :one
 SELECT id, tenant_id, account_id, rule, score, status, resolution, assignee, created_at, updated_at FROM cases WHERE tenant_id = $1 AND id = $2
 `

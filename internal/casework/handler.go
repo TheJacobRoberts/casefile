@@ -15,13 +15,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/TheJacobRoberts/casefile/internal/platform/audit"
 	"github.com/TheJacobRoberts/casefile/internal/platform/authz"
 	"github.com/TheJacobRoberts/casefile/internal/platform/db/sqlc"
 	"github.com/TheJacobRoberts/casefile/internal/platform/identity"
+	"github.com/TheJacobRoberts/casefile/internal/platform/metrics"
 	"github.com/TheJacobRoberts/casefile/internal/platform/tenant"
 	"github.com/TheJacobRoberts/casefile/internal/platform/timeline"
 )
@@ -267,7 +267,7 @@ type Deps struct {
 	Profiles ProfileReader
 	Denials  DenialRecorder
 	Log      *slog.Logger
-	Registry *prometheus.Registry
+	Registry metrics.Registry
 	// MaxPayments is the per-account payment cap the consumer keeps; the account
 	// endpoint never returns more. Zero means DefaultPaymentCap.
 	MaxPayments int
@@ -275,26 +275,29 @@ type Deps struct {
 
 // NewPostgresHandler builds the handler with every collaborator backed by pool.
 // The pool should connect as the application role.
-func NewPostgresHandler(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry) http.Handler {
+func NewPostgresHandler(pool *pgxpool.Pool, log *slog.Logger, reg metrics.Registry) http.Handler {
 	return NewPostgresHandlerWithCap(pool, log, reg, DefaultPaymentCap)
 }
 
 // NewPostgresHandlerWithCap is NewPostgresHandler for a consumer configured to
 // keep maxPayments payments per account.
-func NewPostgresHandlerWithCap(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry, maxPayments int) http.Handler {
+func NewPostgresHandlerWithCap(pool *pgxpool.Pool, log *slog.Logger, reg metrics.Registry, maxPayments int) http.Handler {
 	store := NewPostgresStore(pool)
+	// Registered with the handler so every backoffice process exports it.
+	reg.MustRegister(NewOpenCasesCollector(pool, log))
 	return NewHandler(Deps{Cases: store, Assigner: store, Timeline: store, Accounts: store, Actions: store, Workflow: store, Auth: identity.NewStore(pool), Profiles: identity.NewStore(pool), Denials: store, Log: log, Registry: reg, MaxPayments: maxPayments})
 }
 
 type api struct {
 	Deps
+	metrics *Metrics
 }
 
 // NewHandler builds the backoffice HTTP handler and exposes the registry on
 // /metrics. Every /v1 route needs "Authorization: Bearer <token>" and runs the
 // permission check; healthz and metrics are open.
 func NewHandler(d Deps) http.Handler {
-	a := &api{d}
+	a := &api{Deps: d, metrics: newMetrics(d.Registry)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/me", a.authenticated("", a.getMe))
 	mux.HandleFunc("GET /v1/cases", a.authenticated(authz.OpViewCase, a.listCases))

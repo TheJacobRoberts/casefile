@@ -65,10 +65,11 @@ type Service struct {
 	now            func() time.Time
 	publishFailed  prometheus.Counter
 	recordFailures prometheus.Counter
+	payments       *prometheus.CounterVec
 }
 
 // NewService builds the service and registers its metrics on reg.
-func NewService(pub Publisher, store idempotency.Store, log *slog.Logger, reg *prometheus.Registry) *Service {
+func NewService(pub Publisher, store idempotency.Store, log *slog.Logger, reg prometheus.Registerer) *Service {
 	s := &Service{
 		pub:   pub,
 		store: store,
@@ -82,9 +83,59 @@ func NewService(pub Publisher, store idempotency.Store, log *slog.Logger, reg *p
 			Name: "ingest_idempotency_record_failures_total",
 			Help: "Payments published successfully whose idempotency record could not be marked complete.",
 		}),
+		payments: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "ingest_payments_total",
+			Help: "Payment submissions by transport (http, grpc) and result (accepted, replayed, invalid, conflict, unavailable, error).",
+		}, []string{"transport", "result"}),
 	}
-	reg.MustRegister(s.publishFailed, s.recordFailures)
+	reg.MustRegister(s.publishFailed, s.recordFailures, s.payments)
+	for _, t := range []string{TransportHTTP, TransportGRPC} {
+		for _, r := range []string{ResultAccepted, ResultReplayed, ResultInvalid, ResultConflict, ResultUnavailable, ResultError} {
+			s.payments.WithLabelValues(t, r)
+		}
+	}
 	return s
+}
+
+// Transports and results labelling ingest_payments_total.
+const (
+	TransportHTTP = "http"
+	TransportGRPC = "grpc"
+
+	ResultAccepted    = "accepted"
+	ResultReplayed    = "replayed"
+	ResultInvalid     = "invalid"
+	ResultConflict    = "conflict"
+	ResultUnavailable = "unavailable"
+	ResultError       = "error"
+)
+
+// Count records the outcome of one submission on ingest_payments_total. Each
+// transport calls it once per request with Submit's results. Both use the same
+// result vocabulary, which keeps the metric comparable across transports,
+// unlike HTTP status codes and gRPC codes.
+func (s *Service) Count(transport string, res Result, err error) {
+	var verr *ValidationError
+	result := ResultAccepted
+	switch {
+	case err == nil && res.Replayed:
+		result = ResultReplayed
+	case err == nil:
+	case errors.Is(err, ErrInvalidKey), errors.As(err, &verr):
+		result = ResultInvalid
+	case errors.Is(err, ErrConflict):
+		result = ResultConflict
+	case errors.Is(err, ErrUnavailable):
+		result = ResultUnavailable
+	default:
+		result = ResultError
+	}
+	s.payments.WithLabelValues(transport, result).Inc()
+}
+
+// CountInvalid records a request the transport rejected before Submit.
+func (s *Service) CountInvalid(transport string) {
+	s.payments.WithLabelValues(transport, ResultInvalid).Inc()
 }
 
 // Submit validates, deduplicates and publishes one payment. It returns

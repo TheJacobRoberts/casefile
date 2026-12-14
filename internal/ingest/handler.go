@@ -12,6 +12,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/TheJacobRoberts/casefile/internal/platform/metrics"
 )
 
 const maxBodyBytes = 64 << 10
@@ -57,14 +59,14 @@ type Handler struct {
 // NewHandler builds the ingest HTTP handler over svc and registers its HTTP
 // metrics on reg. The Service is passed in so HTTP and gRPC share one Service
 // and one registration of its metrics.
-func NewHandler(svc *Service, log *slog.Logger, reg *prometheus.Registry) http.Handler {
+func NewHandler(svc *Service, log *slog.Logger, reg metrics.Registry) http.Handler {
 	h := &Handler{
 		svc: svc,
 		log: log,
 		now: time.Now,
 		reqs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "ingest_requests_total",
-			Help: "Payment ingest requests by HTTP status.",
+			Help: "Payment ingest requests by HTTP status. Kept for compatibility; prefer http_server_requests_total and ingest_payments_total.",
 		}, []string{"status"}),
 		dur: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "ingest_request_duration_seconds",
@@ -106,12 +108,15 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request) int {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
+		h.svc.CountInvalid(TransportHTTP)
 		return h.write(r.Context(), w, http.StatusBadRequest, errorResponse{Error: "invalid JSON body: " + err.Error()})
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		h.svc.CountInvalid(TransportHTTP)
 		return h.write(r.Context(), w, http.StatusBadRequest, errorResponse{Error: "invalid JSON body: unexpected data after object"})
 	}
 	res, err := h.svc.Submit(r.Context(), r.Header.Get(IdempotencyKeyHeader), req)
+	h.svc.Count(TransportHTTP, res, err)
 	var verr *ValidationError
 	switch {
 	case err == nil:

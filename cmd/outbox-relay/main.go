@@ -70,12 +70,24 @@ func run(log *slog.Logger) error {
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	relay := outbox.NewRelay(pool, prod, log, reg, config.Int("BATCH_SIZE", 100), config.Duration("POLL_INTERVAL", 500*time.Millisecond))
 
+	// Consumer lag is measured here, not in the consumers, so it is still
+	// reported (and growing) when a consumer is down. Only the active relay's
+	// peers would duplicate it, so run one relay (standbys also report; sum
+	// by group with max, not sum).
+	lag, err := kafka.NewLagMonitor(reg, brokers, config.String("LAG_TOPIC", kafka.TopicPaymentsEvents),
+		config.List("LAG_GROUPS", []string{"scorer", "backoffice-account-context"})...)
+	if err != nil {
+		return err
+	}
+	defer lag.Close()
+	go lag.Run(ctx, log, config.Duration("LAG_POLL_INTERVAL", 5*time.Second))
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 
 	errc := make(chan error, 2)
-	go func() { errc <- httpserver.Run(ctx, addr, mux) }()
+	go func() { errc <- httpserver.Run(ctx, addr, httpserver.Instrument(reg, mux)) }()
 	go func() { errc <- relay.Run(ctx) }()
 	err = <-errc
 	stop()

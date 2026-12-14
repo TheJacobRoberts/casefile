@@ -170,3 +170,47 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  # Metrics store (http://localhost:9091; 9090 is ingest's gRPC port). Scrapes
+  # every service's /metrics every 5s; see deploy/prometheus/prometheus.yml.
+  # Data is kept in the container and lost on `make down`.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=6h
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9091:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9090/-/ready || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Dashboards as code (http://localhost:3000, anonymous viewer, no login).
+  # The datasource and dashboards are provisioned from deploy/grafana; edits in
+  # the UI are not saved, change the JSON files instead. DEVELOPMENT ONLY: the
+  # admin password is the default and anonymous access is on.
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/casefile-overview.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30

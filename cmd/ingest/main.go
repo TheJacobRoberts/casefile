@@ -84,7 +84,9 @@ func run(log *slog.Logger) error {
 	log.Info("ingest listening", "http_addr", addr, "grpc_addr", grpcAddr, "brokers", brokers, "topic", paymentsTopic)
 	// If either server fails, cancel the other so the process exits.
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return httpserver.Run(gctx, addr, ingest.NewHandler(svc, log, reg)) })
+	g.Go(func() error {
+		return httpserver.Run(gctx, addr, httpserver.Instrument(reg, ingest.NewHandler(svc, log, reg)))
+	})
 	g.Go(func() error { return grpcserver.Run(gctx, grpcAddr, grpcSrv) })
 	return g.Wait()
 }

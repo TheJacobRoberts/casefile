@@ -91,12 +91,13 @@ func run(log *slog.Logger) error {
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	proc.Metrics = scoring.NewMetrics(reg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 
 	errc := make(chan error, 2)
-	go func() { errc <- httpserver.Run(ctx, addr, mux) }()
+	go func() { errc <- httpserver.Run(ctx, addr, httpserver.Instrument(reg, mux)) }()
 	go func() {
 		log.Info("scorer consuming", "topic", paymentsTopic, "group", consumerGroup, "rules", ruleSet)
 		errc <- kafka.Consume(ctx, log, brokers, consumerGroup, paymentsTopic, proc.Handle)

@@ -63,6 +63,8 @@ type Processor struct {
 	Velocity Velocity
 	Cases    CaseOpener
 	Log      *slog.Logger
+	// Metrics is optional; nil records nothing.
+	Metrics *Metrics
 }
 
 // Handle scores one record from payments.events. A non-nil error means the
@@ -74,28 +76,35 @@ type Processor struct {
 // updates come first and are idempotent per event, so a redelivery recomputes
 // them harmlessly and then loses the claim, which skips every rule decision.
 func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
+	start := time.Now()
+	applied, hits, results, err := p.handle(ctx, rec)
+	p.Metrics.observe(start, err, applied, hits, results)
+	return err
+}
+
+func (p *Processor) handle(ctx context.Context, rec *kgo.Record) (applied bool, hits []RuleHit, results []HitResult, err error) {
 	var ev paymentsv1.PaymentEvent
 	if err := proto.Unmarshal(rec.Value, &ev); err != nil {
-		return fmt.Errorf("%w: unparseable: %w", ErrPoison, err)
+		return false, nil, nil, fmt.Errorf("%w: unparseable: %w", ErrPoison, err)
 	}
 	if ev.GetEventId() == "" || ev.GetTenantId() == "" || ev.GetAccountId() == "" || ev.GetIngestedAt() == nil {
-		return fmt.Errorf("%w: missing event_id, tenant_id, account_id or ingested_at", ErrPoison)
+		return false, nil, nil, fmt.Errorf("%w: missing event_id, tenant_id, account_id or ingested_at", ErrPoison)
 	}
 	tenantID, accountID, eventID := ev.GetTenantId(), ev.GetAccountId(), ev.GetEventId()
 	span := trace.SpanFromContext(ctx)
 	span.SetAttributes(attribute.String("event_id", eventID), attribute.String("account_id", accountID), attribute.String("tenant_id", tenantID))
-	hits, err := p.score(ctx, &ev)
+	hits, err = p.score(ctx, &ev)
 	if err != nil {
-		return err
+		return false, nil, nil, err
 	}
 
-	applied, results, err := p.Cases.RecordEvent(ctx, tenantID, accountID, eventID, ev.GetIngestedAt().AsTime(), hits)
+	applied, results, err = p.Cases.RecordEvent(ctx, tenantID, accountID, eventID, ev.GetIngestedAt().AsTime(), hits)
 	if err != nil {
-		return fmt.Errorf("record event: %w", err)
+		return false, nil, nil, fmt.Errorf("record event: %w", err)
 	}
 	if !applied {
 		p.Log.InfoContext(ctx, "duplicate event skipped", "event_id", eventID, "account_id", accountID)
-		return nil
+		return false, hits, nil, nil
 	}
 	for i, h := range hits {
 		attrs := []any{"rule", h.Rule, "account_id", accountID, "score", h.Score}
@@ -104,7 +113,7 @@ func (p *Processor) Handle(ctx context.Context, rec *kgo.Record) error {
 		}
 		p.Log.InfoContext(ctx, "case hit recorded", attrs...)
 	}
-	return nil
+	return true, hits, results, nil
 }
 
 // score updates the Redis velocity counters for ev and applies every rule,

@@ -20,6 +20,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/httpserver"
 	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
+	"github.com/TheJacobRoberts/casefile/internal/platform/metrics"
 	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry"
 )
 
@@ -66,7 +67,7 @@ func run(log *slog.Logger) error {
 	errc := make(chan error, 2)
 	go func() {
 		log.Info("backoffice listening", "addr", addr)
-		errc <- httpserver.Run(ctx, addr, routes(pool, log, reg, paymentCap))
+		errc <- httpserver.Run(ctx, addr, httpserver.Instrument(reg, routes(pool, log, reg, paymentCap)))
 	}()
 	go func() {
 		// The API is already up: a Kafka outage delays only the projection. If the
@@ -88,7 +89,7 @@ func run(log *slog.Logger) error {
 
 // routes serves the audit query API (its own context) beside casework's API.
 // The more specific /v1/audit/ pattern wins over casework's catch-all.
-func routes(pool *pgxpool.Pool, log *slog.Logger, reg *prometheus.Registry, paymentCap int) http.Handler {
+func routes(pool *pgxpool.Pool, log *slog.Logger, reg metrics.Registry, paymentCap int) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/audit/", audit.NewPostgresHandler(pool, log))
 	mux.Handle("/", casework.NewPostgresHandlerWithCap(pool, log, reg, paymentCap))

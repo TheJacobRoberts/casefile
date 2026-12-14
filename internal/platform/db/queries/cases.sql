@@ -70,3 +70,7 @@ UPDATE cases
 SET status = 'open', resolution = NULL, updated_at = now()
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id)
 RETURNING *;
+
+-- name: CountUnclosedCasesByRule :many
+-- Open cases per rule across tenants, for the open-cases gauge.
+SELECT rule, count(*) AS unclosed FROM cases WHERE status IN ('open', 'in_review') GROUP BY rule;
