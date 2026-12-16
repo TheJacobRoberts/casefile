@@ -7,3 +7,5 @@ deploy/k8s/overlays/.stamp.*
 load/results
 .env
 .env.*
+evals/results
+evals/live-recordings

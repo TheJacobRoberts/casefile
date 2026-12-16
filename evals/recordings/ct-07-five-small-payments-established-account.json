@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "ct-07-five-small-payments-established-account",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:23:31Z",
+ "turns": [
+  {
+   "request_sha256": "c3e566bb7a334b4083d2c713d4f6eefd16c7cc4d3f41f99cbb8e7738fff2cfb3",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01ECiH44WYQNhSfCXSfGyGuc",
+      "name": "get_case",
+      "input": {
+       "case_id": "26689333-fef4-528d-b6f0-741649f69b67"
+      }
+     },
+     {
+      "id": "toolu_01DW7RF232xZWt7KqbREH8NK",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "26689333-fef4-528d-b6f0-741649f69b67"
+      }
+     },
+     {
+      "id": "toolu_018BmxX1JgJasQqXytWQPBTU",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "26689333-fef4-528d-b6f0-741649f69b67"
+      }
+     },
+     {
+      "id": "toolu_01FVWPWaT4Hn1KVyGaJDi8Cf",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "26689333-fef4-528d-b6f0-741649f69b67"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 280,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 126
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "98731541b3b1eaa15ce9abdef7be02fbe3bcbe75cc78aedfe2013ed09d00294e",
+   "response": {
+    "text": "{\"verdict\": \"needs_manual_triage\", \"confidence\": 0.55, \"reasoning\": \"The account made five small payments of $3.50 to $4.99 exactly 110 seconds apart, ending with the flagged $4.20 payment. A tightly timed burst of small amounts is what the card_testing rule looks for. On the other side, every payment came from dev-ab31cd, a device seen since June 2026, and no other accounts share it. The account also has a steady weekly history of larger payments ($15 to $89) on that device going back to August. This could be a regular customer making several small purchases, or someone who has taken over the account and device and is testing cards. Past cases from this rule split 3 fraud to 3 legitimate. Before deciding, check which cards or payment methods the burst used and whether the account holder recognises these payments.\", \"evidence_ids\": [\"26689333-fef4-528d-b6f0-741649f69b67\", \"4f5e6f7c-e9cc-5af0-aa4f-93ebf628cc54\", \"1b35de1f-a3c4-5864-b744-effd8c5bca6b\", \"28e78acc-247e-5db1-b532-3ac035a38bfe\", \"36a7ad3c-e6cc-5d6a-a4b3-bba097c87e18\", \"73059beb-4d64-5b9a-b9a9-787130cd204c\", \"6090f11c-df56-5f37-bd17-168711342878\", \"dev-ab31cd\", \"acct-502861\", \"7b5f0db7-e638-5e87-adad-f4c0dc53beed\", \"fdf1a664-545e-5193-94c8-267c1284b86b\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 758,
+     "cache_read_tokens": 1527,
+     "cache_write_tokens": 4807
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

@@ -1,0 +1,65 @@
+{
+ "id": "ds-05-phone-upgrade-restore",
+ "label": "clear_false_positive",
+ "expected": [
+  "legitimate"
+ ],
+ "summary": "A four-year-old account with weekly payments on one phone now pays from four devices in 50 minutes: two it has used for years and two first seen minutes ago, as after a phone and tablet upgrade. No linked accounts.",
+ "rule": "device_sharing",
+ "score": 60,
+ "account_id": "acct-120975",
+ "created_at": "2026-11-26T12:44:02Z",
+ "payments": [
+  {
+   "count": 18,
+   "amounts": [
+    2000,
+    4500,
+    6000,
+    3200
+   ],
+   "devices": [
+    "dev-1e08"
+   ],
+   "every": "168h",
+   "ends": "-90h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    1250,
+    2399,
+    899,
+    1500,
+    4500,
+    1999
+   ],
+   "devices": [
+    "dev-1e08",
+    "dev-77d2",
+    "dev-b3c5",
+    "dev-0a9f"
+   ],
+   "every": "10m",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-1e08",
+   "first_seen": "-17000h"
+  },
+  {
+   "id": "dev-77d2",
+   "first_seen": "-12000h"
+  },
+  {
+   "id": "dev-b3c5",
+   "first_seen": "-35m"
+  },
+  {
+   "id": "dev-0a9f",
+   "first_seen": "-22m"
+  }
+ ]
+}

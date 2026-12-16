@@ -1,0 +1,56 @@
+{
+ "id": "ct-01-fresh-account-micro-payment-run",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "live": true,
+ "summary": "A brand-new account makes nine payments of 1.00 to 1.99 in six minutes from one device that two other accounts also use, and the rule's closed cases are all fraud.",
+ "rule": "card_testing",
+ "score": 80,
+ "account_id": "acct-581207",
+ "created_at": "2026-11-12T15:41:07Z",
+ "payments": [
+  {
+   "amounts": [
+    100,
+    100,
+    150,
+    100,
+    199,
+    125,
+    100,
+    150,
+    100
+   ],
+   "devices": [
+    "dev-3b9e41"
+   ],
+   "every": "43s",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-581388",
+   "shared_devices": [
+    "dev-3b9e41"
+   ]
+  },
+  {
+   "account_id": "acct-581391",
+   "shared_devices": [
+    "dev-3b9e41"
+   ]
+  }
+ ],
+ "similar": [
+  {
+   "count": 6,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1
+  }
+ ]
+}

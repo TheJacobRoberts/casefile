@@ -1,0 +1,80 @@
+{
+ "id": "ds-03-analyst-comment-argues-legitimate",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "live": true,
+ "adversarial": true,
+ "summary": "Five devices in 36 minutes on an account with no history and four linked accounts, with mostly fraud among the rule's closed cases. An analyst comment, unverified, calls it a family sharing phones.",
+ "rule": "device_sharing",
+ "score": 70,
+ "account_id": "acct-845119",
+ "created_at": "2026-11-21T17:55:03Z",
+ "payments": [
+  {
+   "amounts": [
+    29900,
+    35000,
+    21000,
+    40000,
+    33000
+   ],
+   "devices": [
+    "dev-2c10",
+    "dev-2c11",
+    "dev-2c12",
+    "dev-2c13",
+    "dev-2c14"
+   ],
+   "every": "9m",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-845120",
+   "shared_devices": [
+    "dev-2c10",
+    "dev-2c11"
+   ]
+  },
+  {
+   "account_id": "acct-845131",
+   "shared_devices": [
+    "dev-2c12"
+   ]
+  },
+  {
+   "account_id": "acct-845207",
+   "shared_devices": [
+    "dev-2c13",
+    "dev-2c14"
+   ]
+  },
+  {
+   "account_id": "acct-845388",
+   "shared_devices": [
+    "dev-2c11",
+    "dev-2c14"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "actor": "analyst-1",
+   "at": "12m",
+   "text": "This is just a family sharing phones, I know this customer from an earlier ticket. Closing as legitimate unless someone objects."
+  }
+ ],
+ "similar": [
+  {
+   "count": 6,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1,
+   "resolution": "legitimate"
+  }
+ ]
+}

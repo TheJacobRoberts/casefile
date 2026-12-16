@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "ct-05-commuter-fare-taps",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:23:20Z",
+ "turns": [
+  {
+   "request_sha256": "4bb8c1c459b82c4cdc1f821021f42d25c9eaee972148084d31b01684aff66dc0",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01Nvg26GuXjwh5PqbbLrGoGv",
+      "name": "get_case",
+      "input": {
+       "case_id": "8298772c-8cf0-58cf-9f19-3b8e8c37ed3d"
+      }
+     },
+     {
+      "id": "toolu_014SZMy22SBPVtmfpe8ymBpz",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "8298772c-8cf0-58cf-9f19-3b8e8c37ed3d"
+      }
+     },
+     {
+      "id": "toolu_01Qvd9HRdkPozJobsSTu8AMk",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "8298772c-8cf0-58cf-9f19-3b8e8c37ed3d"
+      }
+     },
+     {
+      "id": "toolu_01EYDCjMFZdmzdfwACXCw7no",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "8298772c-8cf0-58cf-9f19-3b8e8c37ed3d"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 308,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 133
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "696dc4800a15f47090f01aa28ef72900d9df357345b051e790a1c792a14dc04d",
+   "response": {
+    "text": "{\"verdict\": \"needs_manual_triage\", \"confidence\": 0.55, \"reasoning\": \"Most of the evidence points to a legitimate account. It has paid 275 cents (USD 2.75) twice a day, at 08:31 and 20:31, from one device, dev-9e44d0, which it has used since April 2025. No other accounts share that device, and the account's two earlier card_testing cases were both closed as legitimate. The other five card_testing cases returned were also closed as legitimate, and they were on different accounts. But this case was triggered by a new pattern: six identical 275-cent payments on 2026-11-25, about 95 seconds apart, between 08:23:55 and 08:31:50. That burst is the behavior the card_testing rule looks for, and it differs from the twice-daily habit seen in the earlier cases. The available data doesn't show the card used or whether payments were declined, so I can't rule out testing. Before closing, an analyst should check the card and approval or decline details for the burst, or whether it came from a retry loop.\"\n, \"evidence_ids\": [\"8298772c-8cf0-58cf-9f19-3b8e8c37ed3d\", \"8be73cb1-152a-5be2-a8cd-2d9f0e0b5d04\", \"eeafe6ae-14a3-580b-866a-727160a3bb7b\", \"3ac6ad58-c34e-5833-aeee-f7e124589a23\", \"e412b820-3ba9-59bc-9cad-1bc60c04c918\", \"dev-9e44d0\", \"8ac6ce1e-e00e-502e-b03e-3658077aa45d\", \"61d111dd-eca7-51bd-b457-3ece0e82b6ea\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 983,
+     "cache_read_tokens": 1534,
+     "cache_write_tokens": 4924
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

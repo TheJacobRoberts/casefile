@@ -20,3 +20,5 @@ Provide the key in one of two ways, and keep it out of the repository either way
   ```
 
 If `TRIAGE_MODEL=claude` and the key is missing, the agent exits at startup and says which variable to set. Optional settings: `CLAUDE_MODEL` (default `claude-opus-5-5`), `CLAUDE_EFFORT` (default `medium`), `CLAUDE_FALLBACKS=off`. A real run costs a few cents per case: the model, token counts and estimated cost per case are on the triage agent's `/metrics` (`localhost:8084`) and in Grafana. Run `make down` afterwards so no container keeps the key. The kind deployment runs the stub only.
+
+To measure the agent (verdict accuracy, schema-valid rate, invented evidence, tool calls and cost per case) over 25 golden cases, see [evals/README.md](evals/README.md): `make evals` runs them against the stub and recorded responses with no key, and is part of `make verify`.

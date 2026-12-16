@@ -14,6 +14,9 @@
 #   DeadLetteredRecords  any record dead-lettered in the last 10m (no "for": fires at once)
 #   DeadLetterBurst      more than 10 records dead-lettered by one group in 5m, critical (no "for"):
 #                        a contract break dead-letters every payment, scoring stops, and lag stays 0
+#   TriageModelConfigErrors  any model config error (401, 402, 403, 404) in 10m (no "for")
+#   TriageModelRejected      any request the provider rejected (400, 413; a case went to manual triage) in 10m (no "for")
+#   TriageModelTransientErrors  transient model errors (429, 5xx, connection) in every 10m window for 15m
 #
 # Healthy lag is a few records (seed background is 5 events/s, the scorer
 # keeps up), so 100 is far above normal and a stalled scorer crosses it in
@@ -163,3 +166,18 @@ groups:
           summary: "The model provider rejected a triage request, and a case went to manual triage"
           description: "The provider answered 400 or 413 to the triage agent in the last 10 minutes, so those cases were stored as needs_manual_triage with a model_rejected guardrail entry. One case may have an oversized conversation; several mean a bug in the request the adapter builds."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#requests-the-provider-rejects
+
+      # "Sustained", not "frequent": after a few failures in a row the agent backs
+      # off up to 5 minutes between attempts, so an outage that never ends makes
+      # about 2 errors per 10m, and a rate threshold would resolve in the middle of
+      # it. A 10m window always holds an attempt while the provider keeps failing;
+      # for: 15m keeps a blip (a few 529s that clear) from firing.
+      - alert: TriageModelTransientErrors
+        expr: increase(triage_model_errors_total{kind="transient"}[10m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+          description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure). The agent retries each record in place with a growing delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting

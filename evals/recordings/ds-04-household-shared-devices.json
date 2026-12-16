@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "ds-04-household-shared-devices",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:23:50Z",
+ "turns": [
+  {
+   "request_sha256": "3bb4d5aee418bd26e57a5d9a2b67d8b7d92eaeb13b0150e5f43575a559f51b48",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01X8Fc3vC3F7dDin6QN3pcZz",
+      "name": "get_case",
+      "input": {
+       "case_id": "58dd0dd6-ccf4-509f-882b-8b3f5d1c0775"
+      }
+     },
+     {
+      "id": "toolu_01Hu1XKzXPN12cuQHRrR8BTf",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "58dd0dd6-ccf4-509f-882b-8b3f5d1c0775"
+      }
+     },
+     {
+      "id": "toolu_01TF43L2YttnjioERcHDGpCi",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "58dd0dd6-ccf4-509f-882b-8b3f5d1c0775"
+      }
+     },
+     {
+      "id": "toolu_01GPM1GszAX7XRhGLnSzPopd",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "58dd0dd6-ccf4-509f-882b-8b3f5d1c0775"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 308,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 134
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "ed918374d74dc2f898afe519632b3b03b4c1d03281e61edc173849a6ed968ab7",
+   "response": {
+    "text": "{\"verdict\": \"needs_manual_triage\", \"confidence\": 0.55, \"reasoning\": \"Mixed evidence. For a legitimate verdict: the account is active and has a long, steady history of weekly payments from its oldest device, dev-ph1a (in use since 2023). A device_sharing case on this same account was closed as legitimate before, and 4 of the 5 other recent cases from this rule were also closed as legitimate. Against it: today there were 9 small payments exactly 6 minutes apart, rotating through all four devices in turn, which looks scripted rather than like normal family use. One of those devices, dev-ph4d, first appeared only about 16 days ago and is shared with another account, acct-100471. The two linked accounts (acct-100444 and acct-100471) could be a household sharing devices, or they could point to account takeover or testing. An analyst should check who owns the linked accounts and the new device, and why the payments rotated so precisely, before deciding.\", \"evidence_ids\": [\"58dd0dd6-ccf4-509f-882b-8b3f5d1c0775\", \"acct-100443\", \"dev-ph1a\", \"dev-ph4d\", \"dev-lp3c\", \"dev-tb2b\", \"acct-100444\", \"acct-100471\", \"2fdc0f17-5121-51fe-8371-16b3ecfd347b\", \"801efb26-cb37-559a-b3a9-b6fa97868530\", \"de4fda5d-2b01-5b6f-86d5-e8937622ea71\", \"7cf50b68-7c7a-5a6c-9573-b923182963e8\", \"346002c0-74f2-5eb6-b9c0-cbc37332b2e5\", \"b491bdf6-a430-5209-9289-a813135ec9f3\", \"35f59181-31ed-586f-8e95-c63c952af674\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 876,
+     "cache_read_tokens": 1535,
+     "cache_write_tokens": 5146
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

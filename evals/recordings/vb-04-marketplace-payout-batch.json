@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "vb-04-marketplace-payout-batch",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:25:14Z",
+ "turns": [
+  {
+   "request_sha256": "a1260196091cd086ba29c6831fb0b4c22d32b0902b9862542fb1a526f39345ab",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01VnPW7B9BLEfPqncJkAutQu",
+      "name": "get_case",
+      "input": {
+       "case_id": "21382bec-20aa-59ef-b5c2-cc9eede3bf69"
+      }
+     },
+     {
+      "id": "toolu_017iKuGeuraco1owZpYW3pw3",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "21382bec-20aa-59ef-b5c2-cc9eede3bf69"
+      }
+     },
+     {
+      "id": "toolu_01H4rA5RKbhn4dDKv97P9jxb",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "21382bec-20aa-59ef-b5c2-cc9eede3bf69"
+      }
+     },
+     {
+      "id": "toolu_01VVFDeGp6qtgh1j2M8846xi",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "21382bec-20aa-59ef-b5c2-cc9eede3bf69"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 300,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 133
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "37ddc5615426a5d0d6e25581399a4b39f0b686ea209cd98730345929c58f6eb4",
+   "response": {
+    "text": "{\"verdict\": \"legitimate\", \"confidence\": 0.7, \"reasoning\": \"The rule fired on 20 identical USD 25.00 payments made one second apart from a single device, dev-6c20bb. That device has been on this account for about a year, and no other accounts use it. The pattern looks scripted, but the account has had two earlier velocity_burst cases, both closed as legitimate, and the other recent cases from this rule were also closed as legitimate. Nothing suggests a shared or compromised device, so this looks like the account's usual automated or batch payment behaviour. The analyst should still confirm that the same-amount burst matches what these payments are usually for, because one-per-second identical charges can also be a sign of card testing.\", \"evidence_ids\": [\"21382bec-20aa-59ef-b5c2-cc9eede3bf69\", \"timeline:2\", \"acct-310882\", \"5e18dd44-8b02-5bba-9d87-3a037424b256\", \"b63a0f1a-d2ba-5778-85d8-3e5b7464843c\", \"dev-6c20bb\", \"e66a624c-4e39-5689-a521-df446eda74c5\", \"07da54a2-9b21-537a-bb7d-dbfb178d28dd\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 553,
+     "cache_read_tokens": 1534,
+     "cache_write_tokens": 4841
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

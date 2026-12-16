@@ -48,11 +48,11 @@ func anchors(t *testing.T, path string) map[string]bool {
 }
 
 // TestRelativeLinksResolve checks every relative link in the Markdown under
-// docs/ (and the repository README): the file or directory exists and, for a
+// docs/ (and the repository README and evals/README.md): the file or directory exists and, for a
 // link into a Markdown file, the heading anchor exists. It is offline, so
 // http(s) links are not followed.
 func TestRelativeLinksResolve(t *testing.T) {
-	files := []string{filepath.Join("..", "README.md")}
+	files := []string{filepath.Join("..", "README.md"), filepath.Join("..", "evals", "README.md")}
 	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".md") {
 			files = append(files, p)

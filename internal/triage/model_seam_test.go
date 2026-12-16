@@ -404,3 +404,91 @@ func TestTransientErrorsDoNotBackOffAndRejectedIsCountedSeparately(t *testing.T)
 		t.Errorf("transient errors = %v", v)
 	}
 }
+
+func TestBackoffSleepRespectsCancellation(t *testing.T) {
+	// Sleep is nil, so the real timer is used: the first config backoff is 1s,
+	// and a context that ends after 50ms must cut it short.
+	a := agentFor(newFake(), failingModel{&triage.ModelError{Kind: triage.ModelErrConfig, Status: 401}})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := a.Triage(ctx, info)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if d := time.Since(start); d > 600*time.Millisecond {
+		t.Errorf("Triage took %v: the backoff sleep ignored the context", d)
+	}
+}
+
+func TestRateLimitedCallsBackOffFromTheFirstFailure(t *testing.T) {
+	// A 429 from a spend cap can last days: back off at once, like a config error.
+	a := agentFor(newFake(), failingModel{&triage.ModelError{Kind: triage.ModelErrTransient, Status: 429}})
+	var delays []time.Duration
+	a.Sleep = func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }
+	for i := 0; i < 4; i++ {
+		_, _ = a.Triage(context.Background(), info)
+	}
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+	if len(delays) != len(want) {
+		t.Fatalf("delays = %v, want %v", delays, want)
+	}
+	for i := range want {
+		if delays[i] != want[i] {
+			t.Errorf("delay %d = %v, want %v", i, delays[i], want[i])
+		}
+	}
+}
+
+func TestOtherTransientErrorsBackOffAfterRepeatedFailures(t *testing.T) {
+	fm := &flippingModel{err: &triage.ModelError{Kind: triage.ModelErrTransient, Status: 503}}
+	a := agentFor(newFake(), fm)
+	var delays []time.Duration
+	a.Sleep = func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }
+	for i := 0; i < 5; i++ {
+		_, _ = a.Triage(context.Background(), info)
+	}
+	// The first failures are retried at once (a blip); from the third in a row
+	// the delay grows.
+	want := []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second}
+	if len(delays) != len(want) {
+		t.Fatalf("delays = %v, want %v", delays, want)
+	}
+	for i := range want {
+		if delays[i] != want[i] {
+			t.Errorf("delay %d = %v, want %v", i, delays[i], want[i])
+		}
+	}
+	// A success resets the count.
+	fm.err = nil
+	if _, err := a.Triage(context.Background(), info); err != nil {
+		t.Fatal(err)
+	}
+	fm.err = &triage.ModelError{Kind: triage.ModelErrTransient, Status: 503}
+	delays = nil
+	a.API.(*fakeAPI).existing = nil
+	_, _ = a.Triage(context.Background(), triage.CaseInfo{CaseID: caseID})
+	if len(delays) != 0 {
+		t.Errorf("delays after a success = %v, want none", delays)
+	}
+}
+
+func TestGuardrailLogNeverPrintsANilCause(t *testing.T) {
+	var buf strings.Builder
+	api := newFake()
+	a := agentFor(api, triage.NewScriptedModel("m", getCase, prose("not json"), answer("fraud", caseID)))
+	a.Log = logging.New(&buf, "test")
+	if _, err := a.Triage(context.Background(), info); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, `"event":"invalid_output"`) || !strings.Contains(out, `"event":"retry"`) {
+		t.Fatalf("log = %s", out)
+	}
+	if strings.Contains(out, "<nil>") || strings.Contains(out, `"cause":null`) {
+		t.Errorf("log has a nil cause: %s", out)
+	}
+	if !strings.Contains(out, `"cause":"invalid_output"`) {
+		t.Errorf("the retry's reason should be logged as the cause: %s", out)
+	}
+}

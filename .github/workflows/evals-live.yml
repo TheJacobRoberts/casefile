@@ -1,0 +1,64 @@
+name: evals-live
+
+# Runs the triage agent evals against the real Claude model. It spends money and
+# is only ever started by hand: it has no push or schedule trigger. CI's own
+# check (make verify) runs the evals against the stub and the recordings and
+# never calls the API.
+#
+# It does not commit recordings. To refresh them, download the artifact's
+# recordings and commit them yourself (evals/README.md, "Refreshing the recordings").
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_cases:
+        description: "Number of cases to run (1 to 15, a stratified subset; default 15)"
+        required: true
+        default: "15"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    name: evals against the real model
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      # The cap is checked here as well as in the runner: the input is free text.
+      - name: Check the case cap
+        env:
+          MAX_CASES: ${{ inputs.max_cases }}
+        run: |
+          case "$MAX_CASES" in
+            ''|*[!0-9]*) echo "max_cases must be a whole number" >&2; exit 1 ;;
+          esac
+          if [ "$MAX_CASES" -lt 1 ] || [ "$MAX_CASES" -gt 15 ]; then
+            echo "max_cases must be between 1 and 15 (the cap is deliberate: each case costs real money)" >&2
+            exit 1
+          fi
+      - name: Run the evals
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MAX_CASES: ${{ inputs.max_cases }}
+        run: |
+          mkdir -p evals/results evals/live-recordings
+          # -record writes to a scratch directory so the committed recordings are
+          # not touched. -budget-usd stops the run if the spend passes $1.50.
+          go run ./cmd/evals -model claude -record -recordings evals/live-recordings \
+            -max-cases "$MAX_CASES" -budget-usd 1.50 -report evals/results/claude.json
+      - name: Upload the report and recordings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evals-live-report
+          path: |
+            evals/results/
+            evals/live-recordings/
+          if-no-files-found: ignore

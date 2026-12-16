@@ -1,0 +1,48 @@
+{
+ "id": "vb-02-dormant-account-drain",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "summary": "An account with five small monthly payments, quiet for eight months, makes 44 payments of 9.99 in 43 seconds from a device first seen that minute.",
+ "rule": "velocity_burst",
+ "score": 64,
+ "account_id": "acct-118840",
+ "created_at": "2026-11-19T04:12:09Z",
+ "payments": [
+  {
+   "amounts": [
+    2000,
+    2500,
+    2000,
+    3000,
+    2500
+   ],
+   "devices": [
+    "dev-b81f40"
+   ],
+   "every": "720h",
+   "ends": "-6000h",
+   "currency": "USD"
+  },
+  {
+   "count": 44,
+   "amount_minor": 999,
+   "devices": [
+    "dev-c0e1a7"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ],
+ "similar": [
+  {
+   "count": 3,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1,
+   "resolution": "legitimate"
+  }
+ ]
+}

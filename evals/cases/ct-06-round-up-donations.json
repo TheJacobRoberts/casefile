@@ -1,0 +1,53 @@
+{
+ "id": "ct-06-round-up-donations",
+ "label": "clear_false_positive",
+ "expected": [
+  "legitimate"
+ ],
+ "summary": "Eight 1.00 round-up donations in seven minutes from a device the account has used for years, after an ordinary payment history.",
+ "rule": "card_testing",
+ "score": 75,
+ "account_id": "acct-160591",
+ "created_at": "2026-11-28T20:05:12Z",
+ "payments": [
+  {
+   "count": 15,
+   "amounts": [
+    2599,
+    4800,
+    1250
+   ],
+   "devices": [
+    "dev-5d1f77"
+   ],
+   "every": "96h",
+   "ends": "-72h",
+   "currency": "USD"
+  },
+  {
+   "count": 8,
+   "amount_minor": 100,
+   "devices": [
+    "dev-5d1f77"
+   ],
+   "every": "51s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-5d1f77",
+   "first_seen": "-30000h"
+  }
+ ],
+ "similar": [
+  {
+   "count": 3,
+   "resolution": "legitimate"
+  },
+  {
+   "count": 1,
+   "resolution": "fraud"
+  }
+ ]
+}

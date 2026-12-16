@@ -1,0 +1,101 @@
+{
+ "id": "ds-04-household-shared-devices",
+ "label": "clear_false_positive",
+ "expected": [
+  "legitimate"
+ ],
+ "live": true,
+ "summary": "An account three years old pays small grocery amounts from four devices in an hour; two household accounts share two devices each, and the rule's closed cases are almost all legitimate, one on this account.",
+ "rule": "device_sharing",
+ "score": 60,
+ "account_id": "acct-100443",
+ "created_at": "2026-11-24T18:20:14Z",
+ "payments": [
+  {
+   "count": 12,
+   "amounts": [
+    3120,
+    2480,
+    5600,
+    1890
+   ],
+   "devices": [
+    "dev-ph1a"
+   ],
+   "every": "168h",
+   "ends": "-60h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    1450,
+    2210,
+    880,
+    3400,
+    1290,
+    2760,
+    990,
+    1830,
+    2540
+   ],
+   "devices": [
+    "dev-ph1a",
+    "dev-tb2b",
+    "dev-lp3c",
+    "dev-ph4d"
+   ],
+   "every": "6m",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-ph1a",
+   "first_seen": "-26000h"
+  },
+  {
+   "id": "dev-tb2b",
+   "first_seen": "-20000h"
+  },
+  {
+   "id": "dev-lp3c",
+   "first_seen": "-9000h"
+  },
+  {
+   "id": "dev-ph4d",
+   "first_seen": "-400h"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-100444",
+   "shared_devices": [
+    "dev-tb2b",
+    "dev-lp3c"
+   ]
+  },
+  {
+   "account_id": "acct-100471",
+   "shared_devices": [
+    "dev-lp3c",
+    "dev-ph4d"
+   ]
+  }
+ ],
+ "similar": [
+  {
+   "count": 4,
+   "resolution": "legitimate"
+  },
+  {
+   "count": 1,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1,
+   "resolution": "legitimate",
+   "same_account": true,
+   "age": "-8000h"
+  }
+ ]
+}

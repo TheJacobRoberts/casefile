@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -43,6 +43,15 @@ load: ## Load-test ingest with k6 in Docker on the Compose network; RATES=100,20
 
 load-check: ## Syntax-check the k6 script with k6 inspect (needs Docker, not part of verify)
 	docker run --rm -v "$(CURDIR)/load:/load:ro" $(K6_IMAGE) inspect /load/ingest.js > /dev/null
+
+evals: ## Run the triage agent evals against the stub (all cases) and the recordings; no network, no key, no Docker (part of verify)
+	go run ./cmd/evals -model stub -report none
+	go run ./cmd/evals -model recorded -report none
+
+# Spends real money (about $0.70 for the 15 default cases) and rewrites evals/recordings.
+# The key comes from the macOS Keychain inside $(...) and is never printed.
+evals-live: ## Run the evals against the real Claude model and refresh the recordings (needs the Keychain key; see evals/README.md)
+	ANTHROPIC_API_KEY="$$(security find-generic-password -a "$$USER" -s casefile-anthropic-api-key -w)" go run ./cmd/evals -model claude -record -max-cases 15
 
 generate: ## Regenerate protobuf code with buf and query code with sqlc
 	go tool -modfile=go.tool.mod buf format --write
@@ -90,4 +99,4 @@ kind-demo: ## The demo (make demo) against the kind cluster; runs kind-up first
 k8s-validate: ## Render the Kustomize manifests and validate them with kubeconform (no cluster, no kubectl)
 	bash scripts/k8s-validate.sh
 
-verify: generate-check lint test k8s-validate web-typecheck web-test ## generate-check + lint + test + manifest validation + web typecheck and tests
+verify: generate-check lint test k8s-validate web-typecheck web-test evals ## generate-check + lint + test + manifest validation + web typecheck and tests + agent evals (stub and recordings)

@@ -18,7 +18,7 @@ import (
 // PromptVersion names the system prompt and the tool descriptions in force. It is
 // stored with every recommendation and every audited tool call, so changing
 // either means changing this.
-const PromptVersion = "triage-v4"
+const PromptVersion = "triage-v5"
 
 // Role is who a Message is from.
 type Role string

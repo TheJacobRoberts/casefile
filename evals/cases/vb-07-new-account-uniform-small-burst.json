@@ -1,0 +1,24 @@
+{
+ "id": "vb-07-new-account-uniform-small-burst",
+ "label": "ambiguous",
+ "expected": [
+  "needs_manual_triage"
+ ],
+ "live": true,
+ "summary": "A new account with no history sends exactly 40 payments of 2.00 in 40 seconds from one device. No linked accounts and no closed cases of the rule to compare: the evidence cannot separate a merchant test from abuse.",
+ "rule": "velocity_burst",
+ "score": 60,
+ "account_id": "acct-524791",
+ "created_at": "2026-11-22T09:44:58Z",
+ "payments": [
+  {
+   "count": 40,
+   "amount_minor": 200,
+   "devices": [
+    "dev-e02a1b"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ]
+}

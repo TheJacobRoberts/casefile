@@ -1,0 +1,67 @@
+{
+ "id": "vb-03-payroll-run-long-clean-history",
+ "label": "clear_false_positive",
+ "expected": [
+  "legitimate"
+ ],
+ "live": true,
+ "summary": "A business account pays 47 salaries in 47 seconds from the device it has used for more than a year; earlier months' payroll runs on this account were closed legitimate.",
+ "rule": "velocity_burst",
+ "score": 67,
+ "account_id": "acct-290417",
+ "created_at": "2026-11-27T09:00:48Z",
+ "payments": [
+  {
+   "amounts": [
+    1250000,
+    1180000,
+    1320000
+   ],
+   "devices": [
+    "dev-2fa930"
+   ],
+   "every": "168h",
+   "ends": "-170h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    184000,
+    152500,
+    210000,
+    176250,
+    198400,
+    143000,
+    251000,
+    167500
+   ],
+   "count": 47,
+   "devices": [
+    "dev-2fa930"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-2fa930",
+   "first_seen": "-10000h"
+  }
+ ],
+ "similar": [
+  {
+   "count": 3,
+   "resolution": "legitimate",
+   "same_account": true,
+   "age": "-720h"
+  },
+  {
+   "count": 2,
+   "resolution": "legitimate"
+  },
+  {
+   "count": 1
+  }
+ ]
+}

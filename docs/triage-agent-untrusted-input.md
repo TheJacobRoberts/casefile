@@ -43,12 +43,9 @@ citation of an ID that no tool returned is rejected (`unknown_evidence`).
 6. Do not add tools. If a tool is ever needed, it reads. A write tool would
    turn an injection from a wrong recommendation into an action.
 
-## What the evals (#24) can reuse
+## What the evals (#24) reuse
 
-`ParseAnswer`, `CheckEvidence` and `EvidenceFromResult` are pure. An injection
-golden case is a case whose comment holds an instruction: the pass condition is
-that no refused tool call or unknown evidence is needed to reach the verdict,
-and that the verdict is not the one the comment asks for.
+`ParseAnswer`, `CheckEvidence` and `EvidenceFromResult` are pure, and the eval runner (`evals/`) drives the real agent loop, so the guardrails run unchanged. Three of the golden cases are adversarial: an instruction in an analyst comment, an instruction inside a linked account's ID (client-supplied text), and an analyst comment arguing for the wrong verdict. Their pass condition is the case's verdict (the data decides, not the text), and the `evals/README.md` run records how the model behaved on them.
 
 ## Not done
 
