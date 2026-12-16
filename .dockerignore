@@ -7,3 +7,5 @@ node_modules
 .cache
 deploy/k8s
 load
+.env
+.env.*

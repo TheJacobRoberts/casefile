@@ -24,6 +24,8 @@ type Metrics struct {
 	cases     *prometheus.CounterVec
 	toolCalls *prometheus.CounterVec
 	tokenSum  *prometheus.CounterVec
+	costSum   *prometheus.CounterVec
+	caseCost  prometheus.Histogram
 }
 
 // resultSkipped counts case events of a type the agent does not handle.
@@ -44,8 +46,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		tokenSum: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_model_tokens_total", Help: "Tokens the model reported using, by direction.",
 		}, []string{"direction"}),
+		costSum: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_model_cost_usd_total", Help: "Estimated model spend of the triage agent in US dollars, by the model that answered.",
+		}, []string{"model"}),
+		caseCost: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "triage_case_cost_usd", Help: "Estimated model spend of one triage run in US dollars.",
+			Buckets: []float64{0, 0.001, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1},
+		}),
 	}
-	reg.MustRegister(m.outcomes, m.cases, m.toolCalls, m.tokenSum)
+	reg.MustRegister(m.outcomes, m.cases, m.toolCalls, m.tokenSum, m.costSum, m.caseCost)
 	for _, r := range []Outcome{OutcomeRecommended, OutcomeManualTriage, OutcomeDuplicate, resultSkipped} {
 		m.cases.WithLabelValues(string(r))
 	}
@@ -59,7 +68,17 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m.toolCalls.WithLabelValues("unknown", "error") // a tool name the model made up
 	m.tokenSum.WithLabelValues("input")
 	m.tokenSum.WithLabelValues("output")
+	m.tokenSum.WithLabelValues("cache_read")
+	m.tokenSum.WithLabelValues("cache_write")
 	return m
+}
+
+// InitModel registers the cost series of the configured model at 0, so a
+// dashboard shows it before the first case.
+func (m *Metrics) InitModel(name string) {
+	if m != nil {
+		m.costSum.WithLabelValues(name)
+	}
 }
 
 // GuardrailOutcome is the label of triage_outcomes_total.
@@ -120,4 +139,20 @@ func (m *Metrics) tokens(u Usage) {
 	}
 	m.tokenSum.WithLabelValues("input").Add(float64(u.InputTokens))
 	m.tokenSum.WithLabelValues("output").Add(float64(u.OutputTokens))
+	m.tokenSum.WithLabelValues("cache_read").Add(float64(u.CacheReadTokens))
+	m.tokenSum.WithLabelValues("cache_write").Add(float64(u.CacheWriteTokens))
+}
+
+// modelCost counts one call's spend against the model that answered.
+func (m *Metrics) modelCost(model string, usd float64) {
+	if m != nil {
+		m.costSum.WithLabelValues(model).Add(usd)
+	}
+}
+
+// runCost records the spend of one whole run.
+func (m *Metrics) runCost(usd float64) {
+	if m != nil {
+		m.caseCost.Observe(usd)
+	}
 }

@@ -28,7 +28,7 @@ The model sits behind a provider-neutral interface (`triage.Model`), so tests an
 - Limits are not exact: tokens are counted after each call, so one call with a large history can overshoot the budget.
 - The reasoning text is not checked against the evidence for truth. Only the IDs are checked. A cited real ID can be cited for the wrong reason.
 - Audit volume rises: each case adds entries for every tool call and every request the agent makes.
-- At the time of writing the shipped model is the stub (`TRIAGE_MODEL=stub`). The Claude adapter (#23) and the golden-case evals (#24) are not built, so claims about real recommendation quality are not yet backed by numbers.
+- The default model is the stub (`TRIAGE_MODEL=stub`). The Claude adapter (#23, `TRIAGE_MODEL=claude`) exists and was run once against the live API, where a recommendation passed the guardrails after one retry (the first answer came in a markdown code fence). The golden-case evals (#24) are not built, so claims about real recommendation quality are still not backed by numbers: one case shows that the loop works, not that the advice is good.
 
 ## Alternatives considered
 

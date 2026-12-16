@@ -164,6 +164,14 @@ services:
       # stub, or a deliberate fault for demos: stub-invalid, stub-unknown-evidence,
       # stub-loop, stub-hang (see CLAUDE.md, ticket #22).
       TRIAGE_MODEL: ${TRIAGE_MODEL:-stub}
+      # Only used with TRIAGE_MODEL=claude, and only by this service: no other
+      # service gets the key. Take it from your shell or a gitignored .env (see
+      # README.md); it is never committed. CLAUDE_MODEL defaults to claude-opus-5-5,
+      # CLAUDE_EFFORT to medium, CLAUDE_FALLBACKS=off disables the server-side fallback.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-}
+      CLAUDE_FALLBACKS: ${CLAUDE_FALLBACKS:-}
       CASE_TIMEOUT: ${CASE_TIMEOUT:-60s}
       MAX_TOOL_CALLS: ${MAX_TOOL_CALLS:-8}
       MAX_CASE_TOKENS: ${MAX_CASE_TOKENS:-60000}

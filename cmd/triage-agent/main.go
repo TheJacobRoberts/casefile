@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -24,6 +25,7 @@ import (
 	"github.com/TheJacobRoberts/casefile/internal/platform/logging"
 	"github.com/TheJacobRoberts/casefile/internal/platform/telemetry"
 	"github.com/TheJacobRoberts/casefile/internal/triage"
+	"github.com/TheJacobRoberts/casefile/internal/triage/claude"
 )
 
 const (
@@ -40,11 +42,25 @@ func main() {
 	}
 }
 
-// newModel picks the model by name. Only the deterministic stub exists until the
-// Claude adapter (ticket #23); the others are stubs that misbehave on purpose,
-// for demos of the guardrails.
-func newModel(name string) (triage.Model, error) {
+// newModel picks the model by name: "claude" is the Claude adapter (it needs
+// ANTHROPIC_API_KEY, read here and nowhere else, and optionally CLAUDE_MODEL,
+// CLAUDE_EFFORT and CLAUDE_FALLBACKS=off); the default "stub" is deterministic and
+// needs no key; the other stubs misbehave on purpose, for demos of the guardrails.
+// getenv is os.Getenv, a parameter so tests need no environment.
+func newModel(name string, getenv func(string) string, log *slog.Logger) (triage.Model, error) {
 	switch name {
+	case "claude":
+		opts := claude.Options{
+			APIKey: getenv("ANTHROPIC_API_KEY"), Model: getenv("CLAUDE_MODEL"), Effort: getenv("CLAUDE_EFFORT"),
+			DisableFallbacks: strings.EqualFold(getenv("CLAUDE_FALLBACKS"), "off"), Log: log,
+		}
+		m, err := claude.New(opts)
+		if err != nil {
+			return nil, err
+		}
+		// Config has no key.
+		log.Info("claude model configured", "config", m.Config())
+		return m, nil
 	case "stub":
 		return triage.StubModel{}, nil
 	case "stub-invalid":
@@ -56,7 +72,7 @@ func newModel(name string) (triage.Model, error) {
 	case "stub-hang":
 		return triage.MisbehavingStub{Mode: triage.ModeHang}, nil
 	default:
-		return nil, fmt.Errorf("unknown TRIAGE_MODEL %q (stub, stub-invalid, stub-unknown-evidence, stub-loop or stub-hang)", name)
+		return nil, fmt.Errorf("unknown TRIAGE_MODEL %q (stub, claude, stub-invalid, stub-unknown-evidence, stub-loop or stub-hang)", name)
 	}
 }
 
@@ -72,7 +88,7 @@ func run(log *slog.Logger) error {
 
 	brokers := config.List("KAFKA_BROKERS", []string{"localhost:9092"})
 	addr := config.String("HTTP_ADDR", ":8084")
-	model, err := newModel(config.String("TRIAGE_MODEL", "stub"))
+	model, err := newModel(config.String("TRIAGE_MODEL", "stub"), os.Getenv, log)
 	if err != nil {
 		return err
 	}
@@ -92,6 +108,7 @@ func run(log *slog.Logger) error {
 		},
 		Metrics: triage.NewMetrics(reg),
 	}
+	agent.Metrics.InitModel(model.Name())
 	consumerMetrics := kafka.NewConsumerMetrics(reg)
 
 	mux := http.NewServeMux()

@@ -5,3 +5,5 @@ web/dist
 deploy/k8s/overlays/.stamp.*
 .cache/
 load/results
+.env
+.env.*

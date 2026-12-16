@@ -1,6 +1,6 @@
-# 1. Treat everything the triage agent reads as untrusted
+# Treat everything the triage agent reads as untrusted
 
-Ticket #22. Written for whoever builds the Claude adapter (#23) and the evals (#24).
+Ticket #22. Written for whoever builds a model adapter and the evals (#24). The Claude adapter (#23, `internal/triage/claude`) follows these rules, and its tests pin them.
 
 ## The threat
 
@@ -30,11 +30,17 @@ citation of an ID that no tool returned is rejected (`unknown_evidence`).
 3. Keep the system prompt's statement that tool results are untrusted data. It
    is in `PromptVersion`: change the prompt, change the version.
 4. Pass `Request.MaxOutputTokens` as the provider's output cap, clamped to the
-   model's own maximum (the remaining budget can exceed it). The budget does not
+   model's own maximum (the remaining budget can exceed it) or to a ceiling that
+   keeps a non-streaming request under HTTP timeouts (the Claude adapter uses
+   16000). The budget does not
    bound input tokens: they are counted after each call, so one call with a large
    history can overshoot. Honour the context in `Generate`; the case timeout
    reaches the provider call only through it.
-5. Do not add tools. If a tool is ever needed, it reads. A write tool would
+5. Keep opaque provider data opaque. The Claude adapter's replay of its own
+   assistant turns (thinking blocks included) travels in `ProviderData`, which
+   only it reads; tool output never goes in it, only in tool-result blocks. When
+   a turn made several tool calls, all their results go back in one message.
+6. Do not add tools. If a tool is ever needed, it reads. A write tool would
    turn an injection from a wrong recommendation into an action.
 
 ## What the evals (#24) can reuse
