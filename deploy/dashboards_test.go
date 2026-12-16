@@ -304,6 +304,7 @@ func TestDashboardsParseAndQueryRegisteredMetrics(t *testing.T) {
 				"ingest_payments_total", "kafka_consumer_group_lag", "outbox_unpublished_rows",
 				"outbox_oldest_unpublished_age_seconds", "scorer_rule_hits_total", "scorer_cases_total",
 				"casework_open_cases", "casework_case_resolution_seconds", "casework_actions_total", "up",
+				"triage_model_cost_usd_total", "triage_case_cost_usd", "triage_model_tokens_total", "triage_model_errors_total",
 			} {
 				if !used[m] {
 					missing = append(missing, m)

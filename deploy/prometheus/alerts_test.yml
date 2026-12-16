@@ -379,3 +379,55 @@ tests:
       - eval_time: 25m
         alertname: DeadLetterBurst
         exp_alerts: []
+
+  # Model config errors: with the 5 minute backoff an attempt (one increment)
+  # comes every 5 minutes, which the 10m window always contains.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="config"}'
+        values: '0x8 1x19 2x19 3x19 4x19 4x80'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TriageModelConfigErrors
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: TriageModelConfigErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: config
+            exp_annotations:
+              summary: "The triage agent's model calls are refused (credential, billing or model name)"
+              description: "The model provider answered 401, 402, 403 or 404 to the triage agent in the last 10 minutes. The key is wrong, revoked or out of credit, or the model name is not available to it. The agent retries the record with a delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation (the consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the signal)."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-model-credential-billing-or-name-is-refused
+      # Fixed at about 20m: the window empties and the alert resolves.
+      - eval_time: 40m
+        alertname: TriageModelConfigErrors
+        exp_alerts: []
+
+  # A rejected request (400, 413) sent a case to manual triage.
+  - interval: 15s
+    input_series:
+      - series: 'triage_outcomes_total{job="triage-agent",outcome="model_rejected"}'
+        values: '0x8 1x100'
+      - series: 'triage_outcomes_total{job="triage-agent",outcome="manual_triage"}'
+        values: '0x8 1x100'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TriageModelRejected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TriageModelRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              outcome: model_rejected
+            exp_annotations:
+              summary: "The model provider rejected a triage request, and a case went to manual triage"
+              description: "The provider answered 400 or 413 to the triage agent in the last 10 minutes, so those cases were stored as needs_manual_triage with a model_rejected guardrail entry. One case may have an oversized conversation; several mean a bug in the request the adapter builds."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#requests-the-provider-rejects
+      - eval_time: 20m
+        alertname: TriageModelRejected
+        exp_alerts: []

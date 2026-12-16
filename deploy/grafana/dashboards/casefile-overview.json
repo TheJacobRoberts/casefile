@@ -1577,6 +1577,49 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "Triage model errors (last 10m) by kind",
+      "description": "Failed model calls: transient (retried), config (401/402/403/404: bad key, billing or model name; retried with backoff, alert TriageModelConfigErrors), rejected (400/413: the case went to manual triage, alert TriageModelRejected).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 107
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (kind) (increase(triage_model_errors_total[10m]))",
+          "legendFormat": "{{kind}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ]
 }

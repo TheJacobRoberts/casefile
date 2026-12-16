@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -276,5 +277,130 @@ func TestModelErrorKindsDecideBetweenRetryAndManualTriage(t *testing.T) {
 				t.Fatalf("Triage = %v, %v; written %d, events %d: want an error and nothing stored", out, err, len(api.written), len(api.events))
 			}
 		})
+	}
+}
+
+func TestProviderDataIsKeptOnTheRetryFeedbackAssistantTurn(t *testing.T) {
+	api := newFake()
+	bad := prose("not json")
+	bad.ProviderData = json.RawMessage(`{"role":"assistant","content":[{"type":"thinking","signature":"keep-me"}]}`)
+	model := triage.NewScriptedModel("m", getCase, bad, answer("fraud", caseID))
+	if _, _, err := run(t, api, model, triage.Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	msgs := model.Requests()[2].Messages
+	prev := msgs[len(msgs)-2]
+	if prev.Role != triage.RoleAssistant || string(prev.ProviderData) != string(bad.ProviderData) {
+		t.Errorf("retry assistant turn = %+v, want its provider data kept", prev)
+	}
+}
+
+func TestCostIsPricedByTheModelThatAnsweredNotTheOneRequested(t *testing.T) {
+	api := newFake()
+	ans := answer("fraud", caseID)
+	ans.Usage = triage.Usage{InputTokens: 1_000_000}
+	ans.Model = "claude-opus-4-8" // $5 per million input; the requested model costs $4
+	_, reg, err := run(t, api, triage.NewScriptedModel("claude-opus-5-5", getCase, ans), triage.Limits{MaxTokens: 10_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := metricValue(t, reg, "triage_model_cost_usd_total", map[string]string{"model": "claude-opus-4-8"}); math.Abs(v-5) > 0.001 {
+		t.Errorf("cost under the answering model = %v, want about 5", v)
+	}
+	if v, _ := metricValue(t, reg, "triage_model_cost_usd_total", map[string]string{"model": "claude-opus-5-5"}); v > 0.001 {
+		t.Errorf("cost under the requested model = %v, want only the first call's", v)
+	}
+}
+
+func TestManualTriageRecommendationNamesTheModelThatAnswered(t *testing.T) {
+	api := newFake()
+	r := triage.Response{Refusal: &triage.Refusal{Category: "x"}, Model: "claude-opus-4-8"}
+	if out, _, err := run(t, api, triage.NewScriptedModel("claude-opus-5-5", r), triage.Limits{}); err != nil || out != triage.OutcomeManualTriage {
+		t.Fatalf("Triage = %v, %v", out, err)
+	}
+	if api.written[0].Model != "claude-opus-4-8" {
+		t.Errorf("model = %q", api.written[0].Model)
+	}
+}
+
+func TestConfigErrorsBackOffExponentiallyAndResetOnSuccess(t *testing.T) {
+	api := newFake()
+	var delays []time.Duration
+	reg := prometheus.NewRegistry()
+	flip := &flippingModel{err: &triage.ModelError{Kind: triage.ModelErrConfig, Status: 401}}
+	a := agentFor(api, flip)
+	a.Metrics = triage.NewMetrics(reg)
+	a.Sleep = func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }
+	for i := 0; i < 12; i++ {
+		if _, err := a.Triage(context.Background(), info); err == nil {
+			t.Fatal("want an error")
+		}
+	}
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second,
+		64 * time.Second, 128 * time.Second, 256 * time.Second, 5 * time.Minute, 5 * time.Minute, 5 * time.Minute}
+	if len(delays) != len(want) {
+		t.Fatalf("delays = %v", delays)
+	}
+	for i := range want {
+		if delays[i] != want[i] {
+			t.Errorf("delay %d = %v, want %v", i, delays[i], want[i])
+		}
+	}
+	if len(api.written) != 0 || len(api.events) != 0 {
+		t.Errorf("a config error must store nothing: %d recs, %d events", len(api.written), len(api.events))
+	}
+	if v, _ := metricValue(t, reg, "triage_model_errors_total", map[string]string{"kind": "config"}); v != 12 {
+		t.Errorf("config errors = %v", v)
+	}
+	// The key is fixed: a successful call resets the backoff.
+	flip.err = nil
+	if _, err := a.Triage(context.Background(), info); err != nil {
+		t.Fatal(err)
+	}
+	flip.err = &triage.ModelError{Kind: triage.ModelErrConfig, Status: 401}
+	api.existing = nil
+	delays = nil
+	_, _ = a.Triage(context.Background(), triage.CaseInfo{CaseID: caseID})
+	if len(delays) != 1 || delays[0] != time.Second {
+		t.Errorf("after success delays = %v, want [1s]", delays)
+	}
+}
+
+// flippingModel returns err while it is set, and a valid answer otherwise.
+type flippingModel struct{ err error }
+
+func (flippingModel) Name() string { return "claude-opus-5-5" }
+func (f *flippingModel) Generate(context.Context, triage.Request) (triage.Response, error) {
+	if f.err != nil {
+		return triage.Response{}, f.err
+	}
+	return answer("fraud", caseID), nil
+}
+
+func TestTransientErrorsDoNotBackOffAndRejectedIsCountedSeparately(t *testing.T) {
+	api := newFake()
+	reg := prometheus.NewRegistry()
+	var delays []time.Duration
+	a := agentFor(api, failingModel{&triage.ModelError{Kind: triage.ModelErrTransient, Status: 529}})
+	a.Metrics = triage.NewMetrics(reg)
+	a.Sleep = func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }
+	if _, err := a.Triage(context.Background(), info); err == nil || len(delays) != 0 {
+		t.Fatalf("err = %v, delays = %v", err, delays)
+	}
+	api2 := newFake()
+	b := agentFor(api2, failingModel{&triage.ModelError{Kind: triage.ModelErrRejected, Status: 400}})
+	reg3 := prometheus.NewRegistry()
+	b.Metrics = triage.NewMetrics(reg3)
+	if out, err := b.Triage(context.Background(), info); err != nil || out != triage.OutcomeManualTriage {
+		t.Fatalf("Triage = %v, %v", out, err)
+	}
+	if o := outcomes(t, reg3); o["model_rejected"] != 1 || o["manual_triage"] != 1 {
+		t.Errorf("outcomes = %v", o)
+	}
+	if v, _ := metricValue(t, reg3, "triage_model_errors_total", map[string]string{"kind": "rejected"}); v != 1 {
+		t.Errorf("rejected errors = %v", v)
+	}
+	if v, _ := metricValue(t, reg, "triage_model_errors_total", map[string]string{"kind": "transient"}); v != 1 {
+		t.Errorf("transient errors = %v", v)
 	}
 }

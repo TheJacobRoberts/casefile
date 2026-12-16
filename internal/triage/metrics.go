@@ -14,7 +14,10 @@ func traceAttrs(attrs ...attribute.KeyValue) trace.SpanStartOption {
 //
 //	triage_cases_total{result}             cases handled: recommended, manual_triage, duplicate, skipped
 //	triage_tool_calls_total{tool,result}   tool calls, result ok or error
-//	triage_model_tokens_total{direction}   tokens the model reported, input or output
+//	triage_model_tokens_total{direction}   tokens the model reported: input (uncached), output, cache_read, cache_write
+//	triage_model_cost_usd_total{model}     estimated spend in US dollars (pricing.go); 0 for the stubs
+//	triage_case_cost_usd                   histogram of the estimated spend of one run
+//	triage_model_errors_total{kind}        failed model calls: transient, config, rejected
 //	triage_outcomes_total{outcome}         guardrail outcomes (GuardrailOutcome): accepted, retried, invalid_output,
 //	                                       unknown_evidence, tool_refused, limit_tool_calls, limit_tokens,
 //	                                       limit_timeout, manual_triage. invalid_output and unknown_evidence count
@@ -26,6 +29,7 @@ type Metrics struct {
 	tokenSum  *prometheus.CounterVec
 	costSum   *prometheus.CounterVec
 	caseCost  prometheus.Histogram
+	modelErrs *prometheus.CounterVec
 }
 
 // resultSkipped counts case events of a type the agent does not handle.
@@ -49,12 +53,18 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		costSum: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "triage_model_cost_usd_total", Help: "Estimated model spend of the triage agent in US dollars, by the model that answered.",
 		}, []string{"model"}),
+		modelErrs: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "triage_model_errors_total", Help: "Failed model calls, by kind: transient (retried), config (bad key, billing or model name; retried with backoff) or rejected (sent to manual triage).",
+		}, []string{"kind"}),
 		caseCost: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name: "triage_case_cost_usd", Help: "Estimated model spend of one triage run in US dollars.",
-			Buckets: []float64{0, 0.001, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1},
+			Buckets: []float64{0, 0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.25, 0.5, 1},
 		}),
 	}
-	reg.MustRegister(m.outcomes, m.cases, m.toolCalls, m.tokenSum, m.costSum, m.caseCost)
+	reg.MustRegister(m.outcomes, m.cases, m.toolCalls, m.tokenSum, m.costSum, m.caseCost, m.modelErrs)
+	for _, k := range []ModelErrorKind{ModelErrTransient, ModelErrConfig, ModelErrRejected} {
+		m.modelErrs.WithLabelValues(string(k))
+	}
 	for _, r := range []Outcome{OutcomeRecommended, OutcomeManualTriage, OutcomeDuplicate, resultSkipped} {
 		m.cases.WithLabelValues(string(r))
 	}
@@ -96,12 +106,15 @@ const (
 	GuardrailLimitTokens     GuardrailOutcome = "limit_tokens"
 	GuardrailLimitTimeout    GuardrailOutcome = "limit_timeout"
 	GuardrailManualTriage    GuardrailOutcome = "manual_triage"
+	// GuardrailModelRejected: the provider refused the request itself (400, 413)
+	// and the case went to manual triage. Also counted as manual_triage.
+	GuardrailModelRejected GuardrailOutcome = "model_rejected"
 )
 
 // GuardrailOutcomes lists every outcome, so each series exists from startup.
 var GuardrailOutcomes = []GuardrailOutcome{
 	GuardrailAccepted, GuardrailRetried, GuardrailInvalidOutput, GuardrailUnknownEvidence, GuardrailToolRefused,
-	GuardrailLimitToolCalls, GuardrailLimitTokens, GuardrailLimitTimeout, GuardrailManualTriage,
+	GuardrailLimitToolCalls, GuardrailLimitTokens, GuardrailLimitTimeout, GuardrailManualTriage, GuardrailModelRejected,
 }
 
 func (m *Metrics) outcome(o GuardrailOutcome) {
@@ -154,5 +167,11 @@ func (m *Metrics) modelCost(model string, usd float64) {
 func (m *Metrics) runCost(usd float64) {
 	if m != nil {
 		m.caseCost.Observe(usd)
+	}
+}
+
+func (m *Metrics) modelError(k ModelErrorKind) {
+	if m != nil {
+		m.modelErrs.WithLabelValues(string(k)).Inc()
 	}
 }

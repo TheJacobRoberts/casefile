@@ -150,7 +150,9 @@ services:
 
   # The triage agent: consumes cases.events and writes a recommendation for each
   # new case through the backoffice API, with the DEVELOPMENT ONLY agent token
-  # (devusers.TriageAgent). The model is the deterministic stub; no live API.
+  # (devusers.TriageAgent). The model is the deterministic stub unless
+  # TRIAGE_MODEL=claude, which calls the live Anthropic API with ANTHROPIC_API_KEY
+  # (see README.md).
   triage-agent:
     build:
       context: .

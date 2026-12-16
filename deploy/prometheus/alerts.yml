@@ -139,3 +139,27 @@ groups:
           summary: "The outbox relay is not publishing"
           description: "The oldest unpublished outbox row is {{ $value }}s old (normally under a second). The relay is down, Kafka is unreachable, or one row can never be published and blocks the rows behind it."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/outbox-stuck.md
+
+  - name: triage
+    rules:
+      # The window is 10m, not 5m: after a config error the agent backs off up to 5
+      # minutes before its next attempt, so a 5m window can fall between attempts.
+      - alert: TriageModelConfigErrors
+        expr: increase(triage_model_errors_total{kind="config"}[10m]) > 0
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "The triage agent's model calls are refused (credential, billing or model name)"
+          description: "The model provider answered 401, 402, 403 or 404 to the triage agent in the last 10 minutes. The key is wrong, revoked or out of credit, or the model name is not available to it. The agent retries the record with a delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation (the consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the signal)."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-model-credential-billing-or-name-is-refused
+
+      - alert: TriageModelRejected
+        expr: increase(triage_outcomes_total{outcome="model_rejected"}[10m]) > 0
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "The model provider rejected a triage request, and a case went to manual triage"
+          description: "The provider answered 400 or 413 to the triage agent in the last 10 minutes, so those cases were stored as needs_manual_triage with a model_rejected guardrail entry. One case may have an oversized conversation; several mean a bug in the request the adapter builds."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#requests-the-provider-rejects

@@ -13,9 +13,8 @@ type Price struct {
 // and $20 per million output tokens, cache reads $0.20 (0.05x input) and cache
 // writes at the 5-minute TTL 1.25x input ($5). The adapter uses the 5-minute TTL
 // only. Opus 5 and Opus 4.8 ($5 / $25, the server-side fallback targets) use the
-// 0.1x cache read and 1.25x write multipliers the docs give for models without a
-// special rate; that is an assumption for those two, since the docs quote only
-// the base prices. Update this table when pricing changes: nothing fetches it.
+// 0.1x cache read and 1.25x 5-minute write multipliers that the docs
+// (prompt-caching.md) give for models without a special rate. Update this table when pricing changes: nothing fetches it.
 var prices = map[string]Price{
 	"claude-opus-5-5": {Input: 4, Output: 20, CacheRead: 0.20, CacheWrite: 5},
 	"claude-opus-5":   {Input: 5, Output: 25, CacheRead: 0.50, CacheWrite: 6.25},
