@@ -14,6 +14,8 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/redpanda"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/TheJacobRoberts/casefile/internal/platform/kafka"
 )
 
 // brokerCheckTimeout bounds the write check. A healthy broker passes in well
@@ -36,21 +38,22 @@ func checkBroker(c *redpanda.Container, brokers []string) error {
 }
 
 func writeProbe(ctx context.Context, brokers []string) error {
-	cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
+	// The services' own helpers, so the probe makes and writes to a topic the
+	// way they do: replication left to the broker's default, acks from every
+	// in-sync replica, several partitions.
+	topic := Topic("testsupport.probe")
+	if err := kafka.EnsureTopic(ctx, brokers, topic, 3); err != nil {
+		return err
+	}
+	p, err := kafka.NewProducer(brokers, topic, brokerCheckTimeout)
 	if err != nil {
 		return err
 	}
-	defer cl.Close()
-	topic := Topic("testsupport.probe")
-	resp, err := kadm.NewClient(cl).CreateTopics(ctx, 1, 1, nil, topic)
-	if err == nil {
-		err = resp.Error()
-	}
-	if err != nil {
-		return fmt.Errorf("create topic %s: %w", topic, err)
-	}
-	if err := cl.ProduceSync(ctx, &kgo.Record{Topic: topic, Value: []byte("probe")}).FirstErr(); err != nil {
-		return fmt.Errorf("produce to %s: %w", topic, err)
+	defer p.Close()
+	for _, key := range []string{"a", "b", "c", "d"} {
+		if err := p.Publish(ctx, []byte(key), []byte("probe")); err != nil {
+			return fmt.Errorf("produce to %s: %w", topic, err)
+		}
 	}
 	return nil
 }
