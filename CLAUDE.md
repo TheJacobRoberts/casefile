@@ -28,7 +28,8 @@ Everything goes through the `Makefile` (`make help` lists targets). Go, Docker a
 
 - `make verify` is the one check that matters: generate-check, lint, tests, manifest validation, web typecheck and tests, and the agent evals (stub and recordings). CI runs the same target.
 - `make test` runs `go test -race -p 2 ./...` with testcontainers. `-p 2` is deliberate: more packages at once overloads Docker Desktop. `go test -short ./...` skips integration tests.
-- `make up` / `make down` start and stop the Compose stack; `make demo` plays the whole story.
+- `make up` / `make down` start and stop the Compose stack; `make demo` plays the whole story. There is one stack for every checkout (fixed project name and ports): `scripts/stack-guard.sh` makes both refuse while another checkout or worktree owns it.
+- `make mutate DIFF=HEAD PKG=./internal/...` mutation-tests the changed lines of the named packages (gremlins); `make screenshots` (stack up and seeded) writes PNGs of the UI, Grafana and the README diagram to `screenshots/`, which Read displays.
 - `make generate` regenerates `gen/` (buf) and `internal/platform/db/sqlc/` (sqlc). Generated code is committed: edit the `.proto`, migrations or queries, never the output.
 - Dev tools are pinned in `go.tool.mod` and run as `go tool -modfile=go.tool.mod <tool>`. Add one with `go get -modfile=go.tool.mod -tool <pkg>`; `go mod tidy -modfile=go.tool.mod` does not work in this layout.
 - `make evals-live`, `make tf-plan`, `make tf-apply` and `make tf-destroy` spend money: run them only with the user's explicit approval.

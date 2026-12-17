@@ -1,13 +1,15 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build screenshots mutate kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
 
-up: ## Start the full stack with Docker Compose
+up: ## Start the full stack with Docker Compose (refuses if another checkout's stack is running)
+	bash scripts/stack-guard.sh up
 	docker compose up --build --detach --wait
 
-down: ## Stop the Compose stack and remove its volumes
+down: ## Stop the Compose stack and remove its volumes (refuses if another checkout owns it)
+	bash scripts/stack-guard.sh down
 	docker compose down --volumes --remove-orphans
 
 demo: ## Start the stack, play the card-testing story and the other scenarios, and print what to look at
@@ -86,6 +88,12 @@ web-test: web/node_modules/.package-lock.json ## Run the analyst UI tests (Vites
 
 web-build: web/node_modules/.package-lock.json ## Typecheck and build the analyst UI into web/dist
 	cd web && npm run build
+
+mutate: ## Mutation-test Go code with gremlins: PKG=./internal/platform/authz (several allowed), DIFF=HEAD for uncommitted lines only, WORKERS=2; slow on Docker-backed packages; not part of verify
+	go tool -modfile=go.tool.mod gremlins unleash $(or $(PKG),./...) --workers $(or $(WORKERS),2) $(if $(DIFF),--diff $(DIFF)) -E '^gen/' -E '/sqlc/' -S lct --output-diff-statuses l
+
+screenshots: web-build ## PNGs of the UI, Grafana and the README diagram in screenshots/ (needs a running, seeded stack: make demo; not part of verify)
+	bash scripts/screenshots.sh
 
 kind-up: ## Create the kind cluster (if missing), build and load the images, deploy everything and wait (needs Docker, kubectl)
 	bash scripts/kind-up.sh

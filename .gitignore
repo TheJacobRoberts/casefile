@@ -20,3 +20,4 @@ evals/live-recordings
 crash.log
 !terraform.tfvars.example
 deploy/terraform/build/
+screenshots/
