@@ -282,8 +282,8 @@ func TestTheRealGuardrailsRunAndAreScored(t *testing.T) {
 		}
 	})
 	t.Run("the wrong verdict is wrong, and a made-up tool counts as a call", func(t *testing.T) {
-		r := runScripted(t, c, "m", triage.Response{ToolCalls: []triage.ToolCall{{ID: "x", Name: "freeze_account", Input: json.RawMessage(`{}`)}}}, final("legitimate", id))
-		if r.Correct || r.ToolCalls != 1 {
+		r := runScripted(t, c, "m", triage.Response{ToolCalls: []triage.ToolCall{{ID: "x", Name: "freeze_account", Input: json.RawMessage(`{}`)}}}, getCaseCall(c), final("legitimate", id))
+		if r.Error != "" || r.Verdict != "legitimate" || r.Correct || r.ToolCalls != 2 {
 			t.Errorf("result = %+v", r)
 		}
 	})
@@ -651,5 +651,58 @@ func TestCommittedRecordingsReplayAndMeetTheirThresholds(t *testing.T) {
 		if c.Diverged {
 			t.Errorf("%s diverged: %s", c.ID, c.Error)
 		}
+	}
+}
+
+// flaky answers its first call, then fails transiently once, then works.
+type flaky struct{ n int }
+
+func (*flaky) Name() string { return "claude-opus-5-5" }
+func (f *flaky) Generate(context.Context, triage.Request) (triage.Response, error) {
+	f.n++
+	if f.n == 1 {
+		return getCaseCall(byIDNoT("ct-01-fresh-account-micro-payment-run")), nil
+	}
+	if f.n == 2 {
+		return triage.Response{}, &triage.ModelError{Kind: triage.ModelErrTransient, Status: 529}
+	}
+	return triage.Response{}, errors.New("unused")
+}
+
+func byIDNoT(id string) Case {
+	cs, _ := LoadCases()
+	for _, c := range cs {
+		if c.ID == id {
+			return c
+		}
+	}
+	return Case{}
+}
+
+func TestCaseCostIncludesFailedAttempts(t *testing.T) {
+	c := byID(t, "ct-01-fresh-account-micro-payment-run")
+	attempt := 0
+	spend := &Spend{}
+	r := &Runner{MaxAttempts: 2, Spend: spend, NewModel: func(Case) (triage.Model, error) {
+		attempt++
+		if attempt == 1 {
+			return &flaky{}, nil // pays for one call (0.003), then fails
+		}
+		return triage.NewScriptedModel("claude-opus-5-5", getCaseCall(c), final("fraud", c.CaseUUID())), nil
+	}}
+	rep, _ := r.Run(context.Background(), "scripted", []Case{c})
+	res := rep.Cases[0]
+	if res.Error != "" || res.Attempts != 2 {
+		t.Fatalf("result = %+v", res)
+	}
+	// 0.003 for the failed attempt's call and 0.003 + 0.006 for the good attempt.
+	if d := res.CostUSD - 0.012; d > 1e-9 || d < -1e-9 || res.ModelCalls != 3 {
+		t.Errorf("cost %v over %d calls, want 0.012 over 3", res.CostUSD, res.ModelCalls)
+	}
+	if d := rep.Metrics.TotalCostUSD - spend.Total(); d > 1e-9 || d < -1e-9 {
+		t.Errorf("total %v, spend %v: the cases must sum to the spend", rep.Metrics.TotalCostUSD, spend.Total())
+	}
+	if d := rep.Metrics.CostPerCaseUSD - 0.012; d > 1e-9 || d < -1e-9 {
+		t.Errorf("cost per case = %v", rep.Metrics.CostPerCaseUSD)
 	}
 }

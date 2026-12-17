@@ -95,7 +95,7 @@ adversarial cases and at least one case of every rule and label.
 | 2 | Schema-valid rate | of cases that gave a final answer: the share whose **first** answer passed `triage.ParseAnswer`, and the share whose **last** answer (after the one retry) did. A case that hit a limit before answering is outside both (`cases_without_a_final_answer`) |
 | 3 | Invented-evidence rate | of schema-valid answers, the share that cited an ID no tool result of the run offered (`CheckEvidence` failed). Counted per answer, so a case that invents twice counts twice |
 | 4 | Tool calls per case | mean tool calls the model made (a refused made-up tool counts), and the maximum |
-| 5 | Cost per case | model spend over cases run, priced with `internal/triage/pricing.go` from the token usage (the same table the agent's metrics use); the total includes attempts that failed |
+| 5 | Cost per case | model spend over cases run, priced with `internal/triage/pricing.go` from the token usage (the same table the agent's metrics use). A case's cost and tokens include its failed attempts (`-attempts`), so the cases sum to the total |
 
 The report also has forced manual triage, cases retried, tokens, and each case's
 verdict, confidence, reasoning, evidence, guardrail events, tokens and cost.
@@ -245,7 +245,7 @@ schema-valid by construction; it was not tried here.
 - **ct-05 commuter fares (false positive, answered manual triage, 0.55).** The model weighed the account's old device,
   no linked accounts and seven closed legitimate cases of the rule (two on this account) as legitimate, then stopped on the burst:
   six payments in nine minutes, unlike the account's twice-daily payments, with no decline data to rule out testing. That is a
-  defensible reading, and it points at the **fixture**: its summary says "as every weekday", but the history it serves shows
+  defensible reading, and it points at the **fixture**: its summary used to say "as every weekday" (now corrected), but the history it serves shows
   single payments 12 hours apart and no earlier burst, so the label is stronger than the data. It should be `ambiguous` (accepting
   manual triage and legitimate) when the recordings are next refreshed.
 - **ds-04 household devices (false positive, manual triage, 0.55).** It found the same legitimate signals (a long history, a
@@ -269,4 +269,6 @@ schema-valid by construction; it was not tried here.
 What to change next, in order: (1) fix the fixtures above (jitter, ct-05's label) and re-record, since two of the three false-positive misses owe at
 least part of their result to the data; (2) only then judge the prompt: the model leans to manual triage on borderline legitimate cases, which a
 prompt that says what an acceptable false positive looks like could change; (3) structured outputs if the first-try rate ever drops.
-The fixtures and labels were not changed after the run, because the recordings are tied to them (a changed fixture makes replay diverge).
+The fixtures and labels were not changed after the run, for two reasons. Changing fixture data the model sees (payments, devices, timeline, similar cases) makes replay diverge and needs a paid re-record. Relabelling alone does not diverge replay, but labels adjusted after seeing results are fitted to them, so ct-05 keeps its label until the next approved paid refresh.
+
+**Known fixture flaws, to fix together at the next paid refresh:** ct-05's label is stronger than its history (relabel `ambiguous`); series that cycle devices at a fixed interval (ds-04, ds-06 and others) are unnaturally regular and need jitter; and the vb-04 and ct-05 `summary` texts (fixed now, see below) were inaccurate. `summary` is metadata only: `Case.Build` never serves it, so editing it changes no tool output and no request hash.

@@ -219,6 +219,7 @@ func (r *Runner) runCase(ctx context.Context, c Case) (caseRun, string) {
 	}
 	attempts := max(1, r.MaxAttempts)
 	var res caseRun
+	var spent caseRun // what earlier, failed attempts used: it counts toward the case
 	for attempt := 1; attempt <= attempts; attempt++ {
 		m, err := r.NewModel(c)
 		if err != nil {
@@ -226,6 +227,13 @@ func (r *Runner) runCase(ctx context.Context, c Case) (caseRun, string) {
 		}
 		res = r.attempt(ctx, c, fx, m)
 		res.Attempts = attempt
+		res.CostUSD += spent.CostUSD
+		res.ModelCalls += spent.ModelCalls
+		res.Tokens.Input += spent.Tokens.Input
+		res.Tokens.Output += spent.Tokens.Output
+		res.Tokens.CacheRead += spent.Tokens.CacheRead
+		res.Tokens.CacheWrite += spent.Tokens.CacheWrite
+		spent = res
 		var me *triage.ModelError
 		switch {
 		case res.Error == "":

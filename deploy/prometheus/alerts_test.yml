@@ -442,6 +442,8 @@ tests:
         # 0 until 1m, then 3 quick failures, then +1 about every 5m (20 samples)
         # for 40m, then no more errors.
         values: '0x4 3x16 4x19 5x19 6x19 7x19 8x19 9x19 10x19 11x19 12x19 12x400'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0x500'
     alert_rule_test:
       - eval_time: 10m
         alertname: TriageModelTransientErrors
@@ -455,7 +457,7 @@ tests:
               kind: transient
             exp_annotations:
               summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
-              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure). The agent retries each record in place with a growing delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
       # Still firing in the middle of the long gaps between attempts.
       - eval_time: 38m
@@ -467,23 +469,104 @@ tests:
               kind: transient
             exp_annotations:
               summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
-              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure). The agent retries each record in place with a growing delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
               runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
       # The last error is at about 49m; the window empties by 60m and it resolves.
       - eval_time: 80m
         alertname: TriageModelTransientErrors
         exp_alerts: []
 
-  # A blip: three failures in the first minute, then the provider recovers. It
-  # never fires, because it never lasts 15 minutes.
+  # A blip: failures in the first three minutes, then the provider recovers. The
+  # condition holds for about 13 minutes (the 10m window empties), so it is only
+  # the 15m "for" that keeps it from firing. Nothing is recommended meanwhile.
   - interval: 15s
     input_series:
       - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
-        values: '0x4 3x400'
+        values: '0x4 1x4 2x4 3x400'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0x500'
     alert_rule_test:
       - eval_time: 5m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+      - eval_time: 12m
         alertname: TriageModelTransientErrors
         exp_alerts: []
       - eval_time: 20m
         alertname: TriageModelTransientErrors
         exp_alerts: []
+
+  # Sporadic transient errors while cases are still being recommended: a flaky
+  # provider that the retries absorb. It must not fire.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0+1x160'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0+1x160'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+
+  # The recommended series is absent during an outage (the agent is not scraped for it, or has not
+  # registered it): the guard fails open and the alert fires.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0x4 3x16 4x19 5x19 6x19 7x19 8x19 9x19 10x19 11x19 12x19 12x19'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
+
+  # The agent restarts mid-outage: a scrape gap and the errors counter resets to 0. Errors keep arriving, so
+  # the alert fires 15 minutes after the restart (restart at about 20m, checked at 45m). Here the recommended
+  # series is not re-registered after the restart: it never comes back.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0x4 3x16 4x19 5x19 6x19 _x8 1x19 2x19 3x19 4x19 5x19 6x19 7x19 8x19 9x19 10x19'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0x77 _x400' # the series does not come back after the restart
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
+
+  # Same restart, as it really happens: NewMetrics re-registers the recommended series at 0, so it comes
+  # back at 0 after a reset from a non-zero value.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0x4 3x16 4x19 5x19 6x19 _x8 1x19 2x19 3x19 4x19 5x19 6x19 7x19 8x19 9x19 10x19'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '5x77 _x8 0x400'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting

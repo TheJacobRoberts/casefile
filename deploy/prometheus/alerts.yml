@@ -170,14 +170,20 @@ groups:
       # "Sustained", not "frequent": after a few failures in a row the agent backs
       # off up to 5 minutes between attempts, so an outage that never ends makes
       # about 2 errors per 10m, and a rate threshold would resolve in the middle of
-      # it. A 10m window always holds an attempt while the provider keeps failing;
-      # for: 15m keeps a blip (a few 529s that clear) from firing.
+      # it. A 10m window always holds an attempt while the provider keeps failing.
+      # `unless` keeps sporadic errors on an agent that is still recommending from
+      # firing, and fails open: if the recommended series is absent (the agent
+      # restarted, or is not scraped) the alert is not silenced. NewMetrics
+      # registers it at 0, so it exists from startup. for: 15m keeps a blip (a few
+      # 529s that clear) from firing.
       - alert: TriageModelTransientErrors
-        expr: increase(triage_model_errors_total{kind="transient"}[10m]) > 0
+        expr: |
+          increase(triage_model_errors_total{kind="transient"}[10m]) > 0
+          unless on() increase(triage_cases_total{result="recommended"}[10m]) > 0
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
-          description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure). The agent retries each record in place with a growing delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+          description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
           runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting

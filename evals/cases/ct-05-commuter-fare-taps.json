@@ -5,7 +5,7 @@
   "legitimate"
  ],
  "live": true,
- "summary": "Six 2.75 transit fares in nine minutes from one device, as every weekday for the past month; the rule's closed cases are all legitimate.",
+ "summary": "Six 2.75 transit fares in nine minutes from one device, from a device that has paid a regular 2.75 every 12 hours for the past week (the history holds no earlier burst, so this case is weaker than its label); the rule's closed cases are all legitimate.",
  "rule": "card_testing",
  "score": 65,
  "account_id": "acct-140228",

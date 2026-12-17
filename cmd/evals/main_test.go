@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TheJacobRoberts/casefile/evals"
 )
 
 func runEvals(t *testing.T, env map[string]string, args ...string) (code int, stdout, stderr string) {
@@ -95,6 +97,39 @@ func TestRecordedRunRefusesStaleRecordings(t *testing.T) {
 	}
 	code, _, errs := runEvals(t, nil, "-model", "recorded", "-recordings", dir, "-cases", "ct-01-fresh-account-micro-payment-run", "-report", "none")
 	if code != exitCannotDo || !strings.Contains(errs, "triage-v1") || !strings.Contains(errs, "Refreshing the recordings") {
+		t.Errorf("exit %d, stderr %q", code, errs)
+	}
+}
+
+func TestWriteReportRefusesASecretAndWritesNothing(t *testing.T) {
+	const key = "this-is-the-test-key-123456"
+	dir := t.TempDir()
+	rep := &evals.Report{Mode: "claude", Model: "m", Cases: []evals.CaseResult{{ID: "x", Reasoning: "the key is " + key}}}
+	path := filepath.Join(dir, "r.json")
+	err := writeReport(path, rep, []string{key})
+	if err == nil || strings.Contains(err.Error(), key) {
+		t.Fatalf("err = %v, want a refusal that does not echo the key", err)
+	}
+	if _, statErr := os.Stat(path); statErr == nil {
+		t.Error("the report was written")
+	}
+	rep.Cases[0].Reasoning = "sk-ant-api03-abcdefghijkl"
+	if err := writeReport(path, rep, nil); err == nil {
+		t.Error("a credential-shaped string was written")
+	}
+	rep.Cases[0].Reasoning = "fine"
+	if err := writeReport(path, rep, []string{key}); err != nil {
+		t.Errorf("a clean report: %v", err)
+	}
+}
+
+func TestThresholdsFileIsParsedStrictly(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "t.json")
+	if err := os.WriteFile(file, []byte(`{"stub":{"min_typo":0.5}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs := runEvals(t, nil, "-model", "stub", "-report", "none", "-thresholds", file)
+	if code != exitCannotDo || !strings.Contains(errs, "min_typo") {
 		t.Errorf("exit %d, stderr %q", code, errs)
 	}
 }

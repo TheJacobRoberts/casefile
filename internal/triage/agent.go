@@ -71,9 +71,10 @@ type Agent struct {
 const (
 	configBackoffBase = time.Second
 	configBackoffMax  = 5 * time.Minute
-	// transientBackoffAfter is how many consecutive transient failures (other
-	// than 429, which backs off at once) are retried without delay: a blip is
-	// retried promptly, an outage is not hammered.
+	// transientBackoffAfter is the consecutive failure count at which other
+	// transient errors (429 backs off at once) start to back off: the first
+	// two are retried without delay and the third waits configBackoff(3), 4s.
+	// A blip is retried promptly, an outage is not hammered.
 	transientBackoffAfter = 3
 )
 

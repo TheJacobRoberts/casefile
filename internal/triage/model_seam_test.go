@@ -377,7 +377,7 @@ func (f *flippingModel) Generate(context.Context, triage.Request) (triage.Respon
 	return answer("fraud", caseID), nil
 }
 
-func TestTransientErrorsDoNotBackOffAndRejectedIsCountedSeparately(t *testing.T) {
+func TestSingleTransientErrorDoesNotBackOffAndRejectedIsCountedSeparately(t *testing.T) {
 	api := newFake()
 	reg := prometheus.NewRegistry()
 	var delays []time.Duration
@@ -490,5 +490,30 @@ func TestGuardrailLogNeverPrintsANilCause(t *testing.T) {
 	}
 	if !strings.Contains(out, `"cause":"invalid_output"`) {
 		t.Errorf("the retry's reason should be logged as the cause: %s", out)
+	}
+}
+
+// The TriageModelTransientErrors alert treats an absent recommended series as
+// "nothing recommended", so the series must exist from startup.
+func TestRecommendedCasesSeriesIsRegisteredAtZero(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	triage.NewMetrics(reg)
+	v, _ := metricValue(t, reg, "triage_cases_total", map[string]string{"result": "recommended"})
+	if v != 0 {
+		t.Errorf("triage_cases_total{result=recommended} = %v, want 0", v)
+	}
+	fams, _ := reg.Gather()
+	found := false
+	for _, f := range fams {
+		if f.GetName() == "triage_cases_total" {
+			for _, m := range f.GetMetric() {
+				if m.GetLabel()[0].GetValue() == "recommended" {
+					found = true
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("the series is absent from a fresh registry")
 	}
 }

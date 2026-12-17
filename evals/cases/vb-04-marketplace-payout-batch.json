@@ -5,7 +5,7 @@
   "legitimate"
  ],
  "live": true,
- "summary": "A marketplace account sends its nightly payout batch: 43 identical 25.00 payments in 43 seconds, the same as the night before, from its one device.",
+ "summary": "A marketplace account sends its nightly payout batch: 43 identical 25.00 payments in 43 seconds, as the night before, when the batch was smaller (7 payments of 25.00), from its one device.",
  "rule": "velocity_burst",
  "score": 63,
  "account_id": "acct-310882",
