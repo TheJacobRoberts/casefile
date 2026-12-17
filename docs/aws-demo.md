@@ -118,7 +118,7 @@ The plan has about 17 resources: a VPC and its network, a security group with no
 
 ## Auto-terminate
 
-The first boot writes a deadline (epoch seconds) to `/var/lib/casefile/deadline` and enables a systemd unit, `casefile-autoterminate.service`, that runs on every boot and schedules `shutdown` for the time remaining, or shuts down at once if the deadline has passed. A scheduled shutdown alone would not survive a reboot or a stop and start, and user data runs only on the first boot, which is why the unit exists. Because the instance's shutdown behaviour is `terminate`, the shutdown deletes the instance and its root volume. `auto_terminate_hours = 0` disables all of this. It is a safety net: still run `make tf-destroy`, which removes the rest.
+The first boot writes a deadline (epoch seconds) to `/var/lib/casefile/deadline` and enables a systemd unit, `casefile-autoterminate.service`, that runs on every boot and schedules `shutdown` for the time remaining, or shuts down at once if the deadline has passed. A scheduled shutdown alone would not survive a reboot or a stop and start, and user data runs only on the first boot, which is why the unit exists. Because the instance's shutdown behaviour is `terminate`, the shutdown deletes the instance and its root volume. If the deadline file is missing, empty or not a number, the unit logs an error and fails closed: it shuts down `auto_terminate_hours` after that boot instead of doing nothing. `auto_terminate_hours = 0` disables all of this. It is a safety net: still run `make tf-destroy`, which removes the rest.
 
 ## Teardown check
 

@@ -24,7 +24,16 @@ echo $(( $(date +%s) + ${auto_terminate_hours} * 3600 )) > /var/lib/casefile/dea
 cat > /usr/local/bin/casefile-autoterminate <<'SCRIPT'
 #!/bin/bash
 set -eu
-deadline=$(cat /var/lib/casefile/deadline)
+# Fail closed: a missing, empty or garbled deadline file must not mean "never
+# shut down". Log the error and shut down ${auto_terminate_hours} hours from now
+# (this boot) instead.
+deadline=$(cat /var/lib/casefile/deadline 2>/dev/null || true)
+if ! [[ $deadline =~ ^[0-9]+$ ]]; then
+  echo "casefile-autoterminate: bad deadline '$deadline' in /var/lib/casefile/deadline; shutting down in ${auto_terminate_hours} hours from now" >&2
+  logger -t casefile-autoterminate "bad deadline file; fallback shutdown in ${auto_terminate_hours} hours" || true
+  shutdown -h +${auto_terminate_hours * 60} "casefile demo auto-terminate (fallback)"
+  exit 0
+fi
 left=$(( (deadline - $(date +%s) + 59) / 60 ))
 if [ "$left" -le 0 ]; then
   shutdown -h now "casefile demo deadline passed"
@@ -36,7 +45,8 @@ chmod +x /usr/local/bin/casefile-autoterminate
 cat > /etc/systemd/system/casefile-autoterminate.service <<'UNIT'
 [Unit]
 Description=Re-arm the casefile demo auto-terminate shutdown
-After=local-fs.target
+Wants=systemd-logind.service
+After=local-fs.target systemd-logind.service
 
 [Service]
 Type=oneshot
@@ -73,7 +83,7 @@ cd /opt/casefile
 
 # compose.aws.yaml caps Redpanda's memory and pins the triage agent to the stub
 # model with no API key.
-docker compose -f compose.yaml -f deploy/aws/compose.aws.yaml up --build --detach --wait
+docker compose -f compose.yaml -f deploy/aws/compose.aws.yaml up --build --detach --wait --wait-timeout 1200
 
 date -u +%FT%TZ > /var/lib/casefile/ready
 echo "bootstrap done $(date -u +%FT%TZ)"

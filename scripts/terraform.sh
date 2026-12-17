@@ -14,9 +14,11 @@ TERRAFORM_IMAGE=hashicorp/terraform:1.17.3
 TFLINT_IMAGE=ghcr.io/terraform-linters/tflint:v0.66.0
 
 mkdir -p .cache/terraform-plugins .cache/tflint deploy/terraform/build
-# -i so Terraform's approval prompt can read stdin (also `yes |`); -t only on a terminal.
+# -i so Terraform's approval prompt can read stdin (also `yes |`); -t only when stdin and stdout are both terminals.
 tty=(-i)
-[ -t 0 ] && tty=(-it)
+# Both must be terminals: a TTY merges stderr into stdout, which would put error
+# text into `$(terraform output ...)` and break `2>/dev/null`.
+[ -t 0 ] && [ -t 1 ] && tty=(-it)
 common=(--rm "${tty[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e TF_IN_AUTOMATION=1
   -v "$PWD/deploy/terraform:/work" -w /work)
 
