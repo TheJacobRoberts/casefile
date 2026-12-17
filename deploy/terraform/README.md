@@ -32,4 +32,4 @@ No global installs. `scripts/terraform.sh` runs the pinned `hashicorp/terraform`
 
 ## Limits
 
-x86_64 only (the AMI parameter and the pinned binaries). Single instance, no TLS or ingress by design. DynamoDB stays DynamoDB Local in the Compose stack (see the ADR). Unchanged `compose.yaml` publishes every service port on the instance; the security group has no inbound rule, so nothing can reach them except through your own SSM session. Not applied or tested against AWS: the bootstrap script is checked for syntax and for rendering, not run.
+x86_64 only (the AMI parameter and the pinned binaries). Single instance, no TLS or ingress by design. DynamoDB stays DynamoDB Local in the Compose stack (see the ADR). Unchanged `compose.yaml` publishes every service port on the instance; the security group has no inbound rule, so nothing can reach them except through your own SSM session. Applied once (2026-12-17) and destroyed the same day; the offline checks (`make tf-validate`, `deploy/aws_test.go`) do not touch AWS, and SSM Run Command was refused on that account (see the first apply in the runbook).

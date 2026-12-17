@@ -26,7 +26,7 @@ variable "budget_limit_usd" {
 }
 
 variable "instance_type" {
-  description = "EC2 instance type (x86_64, 8 GiB or more: the whole Compose stack runs on it). m7i-flex.large is the default because free-plan accounts may restrict instance types (verify before apply); t3.large is the cheaper alternative. T types are set to standard credits so they cannot incur Unlimited surplus charges."
+  description = "EC2 instance type (x86_64, 8 GiB or more: the whole Compose stack runs on it). m7i-flex.large is the default because free-plan accounts may restrict instance types (it was allowed on the account used for the first apply); t3.large is the cheaper alternative. T types are set to standard credits so they cannot incur Unlimited surplus charges."
   type        = string
   default     = "m7i-flex.large"
 }

@@ -23,7 +23,7 @@ Terraform (`deploy/terraform`) creates one EC2 instance that runs the existing C
 - It shows the system in a cloud, not a production deployment: one host, no high availability, no TLS, no managed Kafka or database, and the whole stack stops with the instance. The Compose differences from kind and from a managed setup are as before.
 - Every port the Compose file publishes is open on the instance's own network interface; only the missing ingress rule protects them. The test `TestAWSStackHasNoIngress` guards that.
 - Budget data lags real usage, so it is a net, not a stop. The same-day destroy and the timer are the controls.
-- x86 only, and not exercised against AWS in this repository's checks: the Terraform is validated, linted and rendered offline, and the first apply is the first real test of the bootstrap script.
+- x86 only. The repository's checks do not touch AWS (the Terraform is validated, linted and rendered offline); it was applied once, on 2026-12-17, and the bootstrap worked, but SSM Run Command was refused on that account, so tooling that must work there cannot depend on it (see the first apply in the runbook).
 
 ## Alternatives considered
 

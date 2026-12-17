@@ -5,12 +5,13 @@
 # images on this instance and starts the Compose stack. Progress goes to
 # /var/log/casefile-bootstrap.log; /var/lib/casefile/ready appears when the
 # stack is healthy and /var/lib/casefile/failed (with the failing line) if this
-# script fails; scripts/aws.sh wait polls for both through SSM.
+# script fails. The "bootstrap done" and "bootstrap FAILED" lines also reach the
+# serial console, which scripts/aws.sh wait polls (no SSM Run Command needed).
 # Source bundle md5 (changes force a new instance): ${bundle_md5}
 set -euo pipefail
 export HOME=/root
 mkdir -p /var/lib/casefile
-trap 'echo "failed at line $LINENO ($(date -u +%FT%TZ))" > /var/lib/casefile/failed' ERR
+trap 'echo "failed at line $LINENO ($(date -u +%FT%TZ))" > /var/lib/casefile/failed; echo "bootstrap FAILED at line $LINENO ($(date -u +%FT%TZ))"' ERR
 exec > >(tee -a /var/log/casefile-bootstrap.log) 2>&1
 echo "bootstrap start $(date -u +%FT%TZ)"
 

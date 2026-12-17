@@ -14,21 +14,35 @@ TERRAFORM_IMAGE=hashicorp/terraform:1.17.3
 TFLINT_IMAGE=ghcr.io/terraform-linters/tflint:v0.66.0
 
 mkdir -p .cache/terraform-plugins .cache/tflint deploy/terraform/build
-# -i so Terraform's approval prompt can read stdin (also `yes |`); -t only when stdin and stdout are both terminals.
-tty=(-i)
-# Both must be terminals: a TTY merges stderr into stdout, which would put error
-# text into `$(terraform output ...)` and break `2>/dev/null`.
-[ -t 0 ] && [ -t 1 ] && tty=(-it)
-common=(--rm "${tty[@]}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e TF_IN_AUTOMATION=1
+# Only commands that can prompt (apply, destroy) get stdin, so a piped
+# `echo yes | make tf-apply` reaches the approval prompt instead of being drained
+# by an earlier step such as init. Everything else reads /dev/null. -t only when
+# stdin and stdout are both terminals: a TTY merges stderr into stdout, which
+# would put error text into `$(terraform output ...)` and break `2>/dev/null`.
+tty=()
+prompts=false
+case "${1:-}" in
+  apply | destroy)
+    prompts=true
+    tty=(-i)
+    [ -t 0 ] && [ -t 1 ] && tty=(-it)
+    ;;
+esac
+common=(--rm ${tty[@]+"${tty[@]}"} --user "$(id -u):$(id -g)" -e HOME=/tmp -e TF_IN_AUTOMATION=1
   -v "$PWD/deploy/terraform:/work" -w /work)
+
+# run <docker run args...>: stdin is /dev/null unless the command can prompt.
+run() {
+  if $prompts; then exec docker run "$@"; else exec docker run "$@" </dev/null; fi
+}
 
 if [ "${1:-}" = --tflint ]; then
   shift
-  exec docker run "${common[@]}" -e TFLINT_PLUGIN_DIR=/plugins -e GITHUB_TOKEN \
+  run "${common[@]}" -e TFLINT_PLUGIN_DIR=/plugins -e GITHUB_TOKEN \
     -v "$PWD/.cache/tflint:/plugins" "$TFLINT_IMAGE" "$@"
 fi
 
-exec docker run "${common[@]}" -e TF_PLUGIN_CACHE_DIR=/plugins \
+run "${common[@]}" -e TF_PLUGIN_CACHE_DIR=/plugins \
   -v "$PWD/.cache/terraform-plugins:/plugins" \
   -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
   -e AWS_REGION -e AWS_DEFAULT_REGION \

@@ -153,7 +153,7 @@ What would change, not what is done. The measured ceiling is about 800 payments/
 - **Not looked at by a human in a browser:** the UI, the Grafana dashboard and Jaeger were checked through their APIs and builds only.
 - **No Alertmanager.** Alerts show in the Prometheus UI and are sent nowhere.
 - **kind has no ingress or TLS.** It runs single replicas and does not deploy the web UI.
-- **The AWS demo has not yet been applied to a real account.**
+- **The AWS demo was applied once** (2026-12-17) and destroyed the same day. It ran end to end, but SSM Run Command was refused on that account (cause unconfirmed), so `scripts/aws.sh run` and `stats` did not work there; billing and memory use were not checked.
 - **The agent is advisory only, and its evals are modest.** On 15 live cases accuracy was 73.3% (11 of 15), and it recognised only 2 of 5 clear false positives. Some of that comes from known flaws in the fixtures (see [evals/README.md](evals/README.md)). The recorded run is the only live eval run.
 - **Ingest ceiling and load results** are from one laptop with single runs (see above).
 
@@ -186,7 +186,7 @@ To measure the agent (verdict accuracy, schema-valid rate, invented evidence, to
 
 ### AWS (optional)
 
-Local is the default. To show the system on a real cloud for a few hours, [docs/aws-demo.md](docs/aws-demo.md) runs the Compose stack on one EC2 instance with Terraform, reached only through SSM port forwarding, with a budget alert and a teardown check. Nothing in `make verify` touches AWS.
+Local is the default. To show the system on a real cloud for a few hours, [docs/aws-demo.md](docs/aws-demo.md) runs the Compose stack on one EC2 instance with Terraform, reached only through SSM port forwarding, with a budget alert and a teardown check. It has been applied once and destroyed the same day (see the first apply in that page). Nothing in `make verify` touches AWS.
 
 ### Kubernetes on kind
 
