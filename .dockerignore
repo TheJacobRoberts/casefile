@@ -9,3 +9,4 @@ deploy/k8s
 load
 .env
 .env.*
+deploy/terraform

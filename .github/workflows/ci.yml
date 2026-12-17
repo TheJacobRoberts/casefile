@@ -30,6 +30,26 @@ jobs:
       # testcontainers integration tests need.
       - run: make verify
 
+  # Terraform for the optional AWS demo: formatting, validate and tflint, with
+  # no AWS credentials and no AWS calls. Not part of make verify because the
+  # first run downloads the AWS provider (hundreds of MB); the cache keeps it
+  # to once.
+  terraform:
+    name: terraform validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/terraform-plugins
+            .cache/tflint
+          key: terraform-${{ hashFiles('deploy/terraform/.terraform.lock.hcl', 'deploy/terraform/.tflint.hcl', 'scripts/terraform.sh') }}
+      # The token only lifts GitHub's rate limit on the tflint plugin download.
+      - run: make tf-validate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
   image:
     name: image build
     runs-on: ubuntu-latest

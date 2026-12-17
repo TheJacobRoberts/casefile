@@ -5,10 +5,13 @@
 # keys, so it adds a new card-testing case (and freezes its account) each time
 # and changes nothing that came before.
 #
-# Usage: scripts/demo.sh [compose|kind]   (default compose; make kind-demo uses
-# kind). The only differences are the start target, the host ports (kind's are
-# the Compose ports plus 10000, see deploy/k8s/overlays/kind/cluster.yaml) and
-# the hint commands printed at the end.
+# Usage: scripts/demo.sh [compose|kind|aws]   (default compose; make kind-demo
+# uses kind). The only differences are the start target, the host ports (kind's
+# are the Compose ports plus 10000, see deploy/k8s/overlays/kind/cluster.yaml)
+# and the hint commands printed at the end. `aws` starts nothing: the stack is
+# on the EC2 instance (docs/aws-demo.md) and this script talks to it through the
+# SSM port forwards that `scripts/aws.sh forward` keeps open (Compose ports plus
+# 20000). Run `scripts/aws.sh wait` and `scripts/aws.sh forward` first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,7 +31,14 @@ case "$TARGET" in
     GRAFANA=http://localhost:13000; PROMETHEUS=http://localhost:19091; JAEGER=http://localhost:26686
     TOPIC_CMD='kubectl --context kind-casefile -n casefile exec redpanda-0 -- rpk topic consume actions.events -o -1 -n 1'
     ;;
-  *) echo "usage: $0 [compose|kind]" >&2; exit 2 ;;
+  aws)
+    UP=; DOWN=tf-destroy; WEBDEV='CASEFILE_API=http://localhost:28081 '
+    INGEST=http://localhost:28080; BACKOFFICE=http://localhost:28081
+    RELAY_PORT=28083; TRIAGE_PORT=28084
+    GRAFANA=http://localhost:23000; PROMETHEUS=http://localhost:29091; JAEGER=http://localhost:36686
+    TOPIC_CMD="scripts/aws.sh run 'cd /opt/casefile && docker compose exec -T redpanda rpk topic consume actions.events -o -1 -n 1'"
+    ;;
+  *) echo "usage: $0 [compose|kind|aws]" >&2; exit 2 ;;
 esac
 # The seed tool reads these (flags override); it is the one other client here.
 export INGEST_URL=$INGEST BACKOFFICE_URL=$BACKOFFICE
@@ -56,20 +66,24 @@ wait_for() {
   die "timed out waiting for $what"
 }
 
-say "Starting the stack (make $UP)"
-# Bounded: make $UP builds images, so allow 10 minutes, but a hung docker call
-# must not stall the demo forever. (No timeout(1) on macOS, so a watchdog.)
-make "$UP" &
-up_pid=$!
-for _ in $(seq 1 600); do
-  kill -0 "$up_pid" 2>/dev/null || break
-  sleep 1
-done
-if kill -0 "$up_pid" 2>/dev/null; then
-  kill_tree "$up_pid"
-  die "make $UP did not finish within 10 minutes"
+if [ -n "$UP" ]; then
+  say "Starting the stack (make $UP)"
+  # Bounded: make $UP builds images, so allow 10 minutes, but a hung docker call
+  # must not stall the demo forever. (No timeout(1) on macOS, so a watchdog.)
+  make "$UP" &
+  up_pid=$!
+  for _ in $(seq 1 600); do
+    kill -0 "$up_pid" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$up_pid" 2>/dev/null; then
+    kill_tree "$up_pid"
+    die "make $UP did not finish within 10 minutes"
+  fi
+  wait "$up_pid" || die "make $UP failed"
+else
+  say "Using the stack behind the SSM port forwards (scripts/aws.sh forward must be running)"
 fi
-wait "$up_pid" || die "make $UP failed"
 for svc in "ingest:$INGEST" "backoffice:$BACKOFFICE" "outbox-relay:http://localhost:$RELAY_PORT" "triage-agent:http://localhost:$TRIAGE_PORT"; do
   wait_for "${svc%%:*} /healthz" curl -fsS --max-time 15 "${svc#*:}/healthz"
 done

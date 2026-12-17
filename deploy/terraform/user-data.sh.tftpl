@@ -1,0 +1,79 @@
+#!/bin/bash
+# cloud-init user data. It is a Terraform template: a doubled dollar sign
+# before a brace writes a literal shell expansion.
+# Installs Docker and Compose, downloads the source tarball from S3, builds the
+# images on this instance and starts the Compose stack. Progress goes to
+# /var/log/casefile-bootstrap.log; /var/lib/casefile/ready appears when the
+# stack is healthy and /var/lib/casefile/failed (with the failing line) if this
+# script fails; scripts/aws.sh wait polls for both through SSM.
+# Source bundle md5 (changes force a new instance): ${bundle_md5}
+set -euo pipefail
+export HOME=/root
+mkdir -p /var/lib/casefile
+trap 'echo "failed at line $LINENO ($(date -u +%FT%TZ))" > /var/lib/casefile/failed' ERR
+exec > >(tee -a /var/log/casefile-bootstrap.log) 2>&1
+echo "bootstrap start $(date -u +%FT%TZ)"
+
+%{ if auto_terminate_hours > 0 ~}
+# Safety net: shut down (= terminate, see instance_initiated_shutdown_behavior)
+# so a forgotten stack stops costing money. The deadline is written once, on
+# this first boot. A systemd unit re-arms the shutdown on every boot for the time
+# left (or shuts down at once if it has passed), because a scheduled shutdown
+# does not survive a reboot or a stop and start, and user data runs only once.
+echo $(( $(date +%s) + ${auto_terminate_hours} * 3600 )) > /var/lib/casefile/deadline
+cat > /usr/local/bin/casefile-autoterminate <<'SCRIPT'
+#!/bin/bash
+set -eu
+deadline=$(cat /var/lib/casefile/deadline)
+left=$(( (deadline - $(date +%s) + 59) / 60 ))
+if [ "$left" -le 0 ]; then
+  shutdown -h now "casefile demo deadline passed"
+else
+  shutdown -h +"$left" "casefile demo auto-terminate"
+fi
+SCRIPT
+chmod +x /usr/local/bin/casefile-autoterminate
+cat > /etc/systemd/system/casefile-autoterminate.service <<'UNIT'
+[Unit]
+Description=Re-arm the casefile demo auto-terminate shutdown
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/casefile-autoterminate
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now casefile-autoterminate.service
+echo "auto-terminate in ${auto_terminate_hours} hours (deadline in /var/lib/casefile/deadline)"
+%{ endif ~}
+
+dnf install -y docker
+systemctl enable --now docker
+
+# Compose and buildx are not in the Amazon Linux repositories: pinned releases,
+# checked against their published sha256.
+plugins=/usr/local/lib/docker/cli-plugins
+mkdir -p "$plugins"
+curl -fsSL -o "$plugins/docker-compose" \
+  "https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-x86_64"
+echo "${compose_sha256}  $plugins/docker-compose" | sha256sum -c -
+curl -fsSL -o "$plugins/docker-buildx" \
+  "https://github.com/docker/buildx/releases/download/${buildx_version}/buildx-${buildx_version}.linux-amd64"
+echo "${buildx_sha256}  $plugins/docker-buildx" | sha256sum -c -
+chmod +x "$plugins/docker-compose" "$plugins/docker-buildx"
+
+mkdir -p /opt/casefile
+aws s3 cp "s3://${bucket}/${key}" /tmp/casefile-src.tar.gz --region ${region}
+tar -xzf /tmp/casefile-src.tar.gz -C /opt/casefile
+cd /opt/casefile
+
+# compose.aws.yaml caps Redpanda's memory and pins the triage agent to the stub
+# model with no API key.
+docker compose -f compose.yaml -f deploy/aws/compose.aws.yaml up --build --detach --wait
+
+date -u +%FT%TZ > /var/lib/casefile/ready
+echo "bootstrap done $(date -u +%FT%TZ)"

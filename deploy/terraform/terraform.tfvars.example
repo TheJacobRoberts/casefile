@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (gitignored) and fill in. No credentials go here.
+budget_email = "you@example.com"
+
+# Optional; the defaults are shown.
+# region               = "eu-north-1"
+# budget_limit_usd     = 5
+# instance_type        = "m7i-flex.large"
+# root_volume_gb       = 30
+# auto_terminate_hours = 6

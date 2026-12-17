@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -98,5 +98,35 @@ kind-demo: ## The demo (make demo) against the kind cluster; runs kind-up first
 
 k8s-validate: ## Render the Kustomize manifests and validate them with kubeconform (no cluster, no kubectl)
 	bash scripts/k8s-validate.sh
+
+tf-fmt: ## Format the Terraform in deploy/terraform (pinned image in Docker, no AWS calls)
+	bash scripts/terraform.sh fmt -recursive
+
+tf-validate: ## Terraform fmt check, init -backend=false, validate and tflint (Docker; no AWS calls, downloads providers on first use; not part of verify, CI runs it)
+	bash scripts/terraform.sh fmt -check -diff -recursive
+	bash scripts/terraform.sh init -backend=false -input=false
+	bash scripts/terraform.sh validate
+	$(MAKE) tf-lint
+
+tf-lint: ## tflint with the AWS ruleset (Docker; downloads the ruleset plugin from GitHub on first use)
+	bash scripts/terraform.sh --tflint --init
+	bash scripts/terraform.sh --tflint
+
+aws-bundle: ## Write the source tarball (committed HEAD only) that the AWS instance builds from
+	@git cat-file -e HEAD:deploy/aws/compose.aws.yaml 2>/dev/null || { echo "aws-bundle: commit deploy/aws first; the bundle is built from git HEAD" >&2; exit 1; }
+	@[ -z "$$(git status --porcelain)" ] || echo "aws-bundle: warning: uncommitted changes are NOT in the bundle (it is git HEAD)" >&2
+	mkdir -p deploy/terraform/build
+	git archive --format=tar.gz --output=deploy/terraform/build/casefile-src.tar.gz HEAD
+
+tf-plan: aws-bundle ## AWS: terraform plan (uses YOUR credentials from AWS_* env vars; see docs/aws-demo.md)
+	bash scripts/terraform.sh init -input=false
+	bash scripts/terraform.sh plan
+
+tf-apply: aws-bundle ## AWS: terraform apply, creates billable resources (see docs/aws-demo.md)
+	bash scripts/terraform.sh init -input=false
+	bash scripts/terraform.sh apply
+
+tf-destroy: ## AWS: terraform destroy, removes everything it created (see docs/aws-demo.md)
+	bash scripts/terraform.sh destroy
 
 verify: generate-check lint test k8s-validate web-typecheck web-test evals ## generate-check + lint + test + manifest validation + web typecheck and tests + agent evals (stub and recordings)

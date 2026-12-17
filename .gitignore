@@ -9,3 +9,14 @@ load/results
 .env.*
 evals/results
 evals/live-recordings
+
+# Terraform (deploy/terraform): local state, variables and the source bundle.
+# .terraform.lock.hcl is committed; terraform.tfvars.example is the template.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+!terraform.tfvars.example
+deploy/terraform/build/
