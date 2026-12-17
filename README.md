@@ -87,6 +87,22 @@ Shot list for the recording:
 7. Query the audit log as the lead (`/v1/audit/log?case_id=...`): `scorer`, `triage-agent`, `analyst-1` and `lead-1` entries.
 8. Optional: open the trace in Jaeger (`http://localhost:16686`, service `ingest`).
 
+### Screenshots
+
+Taken with `make screenshots` against the Compose stack after `make demo`, with the stub model.
+
+**A card-testing case.** The agent's advice and the evidence it cites, the timeline from the scorer's rule hit to the executed freeze, and the frozen account with its payments.
+
+![Case page: recommendation, timeline from rule hit to executed freeze, frozen account](docs/images/case.png)
+
+**Four-eyes approval.** A lead's queue of pending freeze requests. Approving or rejecting needs a reason, and nobody can approve their own request.
+
+![Approvals page with one pending freeze request](docs/images/approvals.png)
+
+**The Grafana overview** (top three rows) during three minutes of synthetic traffic: all five services up, request rates and latency, consumer lag, scoring latency and the outbox.
+
+![Grafana overview dashboard: health, requests and latency, pipeline](docs/images/grafana.png)
+
 ## Run it
 
 You need Go, Docker, and Node (the version in `web/.nvmrc`) with npm for the UI and for `make verify`. No API key is needed: the triage agent uses a deterministic stub model by default.

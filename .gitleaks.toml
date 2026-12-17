@@ -1,0 +1,14 @@
+# gitleaks configuration for `make secrets-scan`: the default rules, minus the
+# repository's known false positives.
+title = "casefile"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Go module checksums (h1: hashes look like keys)"
+paths = ['''(^|/)go(\.tool)?\.sum$''']
+
+[[allowlists]]
+description = "The public DEVELOPMENT ONLY dev tokens (internal/platform/devusers) and the fake keys the eval tests use"
+regexes = ['''^dev-token-[a-z0-9-]+$''', '''^this-is-the-''']

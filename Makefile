@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build screenshots mutate kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build screenshots mutate secrets-scan kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -91,6 +91,11 @@ web-build: web/node_modules/.package-lock.json ## Typecheck and build the analys
 
 mutate: ## Mutation-test Go code with gremlins: PKG=./internal/platform/authz (several allowed), DIFF=HEAD for uncommitted lines only, WORKERS=2; slow on Docker-backed packages; not part of verify
 	go tool -modfile=go.tool.mod gremlins unleash $(or $(PKG),./...) --workers $(or $(WORKERS),2) $(if $(DIFF),--diff $(DIFF)) -E '^gen/' -E '/sqlc/' -S lct --output-diff-statuses l
+
+GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1
+
+secrets-scan: ## Scan every branch's git history for secrets with gitleaks (Docker; config in .gitleaks.toml; not part of verify)
+	docker run --rm -v "$(CURDIR):/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --log-opts="--all" --redact --no-banner -v
 
 screenshots: web-build ## PNGs of the UI, Grafana and the README diagram in screenshots/ (needs a running, seeded stack: make demo; not part of verify)
 	bash scripts/screenshots.sh

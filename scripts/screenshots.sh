@@ -5,7 +5,7 @@
 # browser is the pinned Playwright image, the diagram the pinned mermaid-cli.
 #
 # Needs `make web-build` (the Makefile target does it) and a running, seeded
-# Compose stack (`make demo`). Usage: scripts/screenshots.sh
+# Compose stack (`make demo`). Usage: [GRAFANA_FROM=now-5m] scripts/screenshots.sh
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,7 +29,7 @@ mkdir -p "$out"
 rm -f "$out"/*.png
 
 docker run --rm --init --ipc=host --network "$network" \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  --user "$(id -u):$(id -g)" -e HOME=/tmp -e GRAFANA_FROM="${GRAFANA_FROM:-now-30m}" \
   -v "$root/web:/web:ro" -v "$out:/out" \
   "$playwright_image" node /web/scripts/screenshots.mjs
 

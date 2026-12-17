@@ -17,6 +17,7 @@ const GRAFANA = process.env.GRAFANA_URL ?? "http://grafana:3000";
 const ORIGIN = "http://casefile.test";
 const TOKEN_KEY = "casefile.dev-token"; // web/src/auth.ts
 const VIEWPORT = { width: 1440, height: 900 };
+const GRAFANA_FROM = process.env.GRAFANA_FROM ?? "now-30m"; // e.g. now-5m right after make demo
 
 const TYPES = {
   ".html": "text/html",
@@ -95,7 +96,7 @@ async function main() {
     // Grafana renders a panel only once it is in view, so the viewport is
     // taller than the dashboard; fullPage then trims nothing it drew.
     const grafana = await browser.newPage({ viewport: { width: 1600, height: 4600 } });
-    await shot(grafana, `${GRAFANA}/d/casefile-overview?orgId=1&kiosk&from=now-30m&to=now&refresh=`, "grafana-overview.png", written);
+    await shot(grafana, `${GRAFANA}/d/casefile-overview?orgId=1&kiosk&from=${GRAFANA_FROM}&to=now&refresh=`, "grafana-overview.png", written);
   } finally {
     await browser.close();
   }
