@@ -24,7 +24,7 @@ Details that matter:
 - Delivery is delayed by the poll interval (`POLL_INTERVAL`, 500ms) and relay health becomes part of the pipeline: if the relay stops, cases still open and nothing downstream hears about them. The alerts `OutboxRowStuck` and `TargetDown` cover it, with the [runbook](../runbooks/outbox-stuck.md).
 - **Head-of-line blocking.** The relay stops a batch at its first failure, to keep order. A row that can never be published (a bad topic name, for instance) blocks every row behind it, across all keys. The cost of strict ordering is that one bad row stops the whole stream until someone fixes it or marks it published by hand, as the runbook describes.
 - One relay is a throughput ceiling and a single point of failover delay. Scaling it would mean partitioning the table by key, which is not built. Published rows are never pruned; that would be an owner-run job.
-- The rule for writers is easy to break: insert the outbox row before locking the keyed row and per-key order is lost. It is documented in CLAUDE.md and exercised by tests, not enforced by the type system.
+- The rule for writers is easy to break: insert the outbox row before locking the keyed row and per-key order is lost. It is documented in [the casework design notes](../design/casework.md) and CLAUDE.md, and exercised by tests, not enforced by the type system.
 
 ## Alternatives considered
 

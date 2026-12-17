@@ -4,7 +4,7 @@
 
 Casefile is an event-driven fraud case-management backoffice for a fictional fintech, Northwind Pay. Payments come in over HTTP or gRPC, a scorer applies rules and opens cases, an AI triage agent attaches an advisory recommendation, and analysts work the cases in a React UI. Risky actions such as freezing an account need a second person's approval, and every change is written to an append-only audit log. All data is synthetic.
 
-It is written in Go on Kafka (Redpanda locally), Postgres, Redis and DynamoDB, with Prometheus, Grafana and OpenTelemetry. `CLAUDE.md` is the detailed, ticket-by-ticket description of the system as built.
+It is written in Go on Kafka (Redpanda locally), Postgres, Redis and DynamoDB, with Prometheus, Grafana and OpenTelemetry. [`docs/design/`](docs/design/README.md) describes each part of the system as built.
 
 ## Architecture
 
@@ -190,7 +190,7 @@ Local is the default. To show the system on a real cloud for a few hours, [docs/
 
 ### Kubernetes on kind
 
-`make kind-up` creates a local kind cluster and deploys the stack; `make kind-demo` plays the same story against it and `make kind-down` deletes it. Host ports are the Compose ports plus 10000 (backoffice on 18081, Grafana on 13000), so Compose and kind can run together. It needs Docker and kubectl. `make k8s-validate` (part of `make verify`) checks the manifests without a cluster. Details are in `CLAUDE.md` under "Kubernetes on kind".
+`make kind-up` creates a local kind cluster and deploys the stack; `make kind-demo` plays the same story against it and `make kind-down` deletes it. Host ports are the Compose ports plus 10000 (backoffice on 18081, Grafana on 13000), so Compose and kind can run together. It needs Docker and kubectl. `make k8s-validate` (part of `make verify`) checks the manifests without a cluster. Details are in [docs/design/deploy.md](docs/design/deploy.md).
 
 ### Load test
 

@@ -2,7 +2,7 @@
 // calls Anthropic's Messages API. It lives in a subpackage so the SDK is imported
 // by this package and cmd/triage-agent only, never by the rest of triage.
 //
-// Choices, each also in CLAUDE.md:
+// Choices, each also in docs/design/triage.md:
 //
 //   - Model: claude-opus-5-5 by default (CLAUDE_MODEL), as a plain string.
 //   - Thinking: left unset (adaptive; Opus 5.5 cannot turn it off). Effort is set

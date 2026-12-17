@@ -152,7 +152,7 @@ func TestBatchedCommitsFlushWhenIdle(t *testing.T) {
 		if n, err := adm.Committed(ctx, group, topic); err == nil && n == partitions*perPartition {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 	n, _ := adm.Committed(ctx, group, topic)
 	t.Fatalf("after 5s idle: %d records handled, %d committed, want %d (the tail of a batch was not flushed)", handled.Load(), n, partitions*perPartition)
@@ -279,6 +279,6 @@ func TestBatchedCommitsDoNotRewindNewOwnerAfterRevoke(t *testing.T) {
 		if n, err := adm.Committed(ctx, group, topic); err == nil && n != total {
 			t.Fatalf("committed offset moved to %d after the old owner was released; want it to stay at %d", n, total)
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) //nolint:forbidigo // poll interval of a quiet window that asserts on every poll
 	}
 }

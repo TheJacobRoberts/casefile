@@ -44,7 +44,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		if cond() {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
@@ -244,6 +244,7 @@ func TestEnsureTopicsStopsWhenContextEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	// Nothing listens here, so the call can only end by its context.
+	// checks:fixed-name-ok: the broker address is unreachable, so no topic is created.
 	err := kafka.EnsureTopics(ctx, logging.New(io.Discard, "test"), []string{"127.0.0.1:1"}, 1, "t")
 	if err == nil {
 		t.Fatal("expected an error")

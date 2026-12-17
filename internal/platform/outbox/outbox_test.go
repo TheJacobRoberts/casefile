@@ -122,7 +122,7 @@ func (e *env) waitDrained(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("outbox not drained: %d rows unpublished", e.unpublished(t))
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 }
 
@@ -479,7 +479,7 @@ func TestRelayPublishFailureLogCarriesRowTraceID(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("no failure line logged: %q", buf.String())
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 }
 
@@ -516,7 +516,7 @@ func waitHolder(t *testing.T, owner *pgxpool.Pool, not int32) int32 {
 		if time.Now().After(deadline) {
 			t.Fatalf("no single new lock holder (not %d), holders %v", not, lockHolders(t, owner))
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 }
 
@@ -573,7 +573,7 @@ func TestOneRelayActiveAfterSessionKillWithStandby(t *testing.T) {
 	waitHolder(t, owner, pid)
 	e.add(t, "two", 2)
 	e.waitDrained(t)
-	time.Sleep(300 * time.Millisecond) // a second holder would show up by now
+	time.Sleep(300 * time.Millisecond) //nolint:forbidigo // quiet window: a second lock holder has no positive signal; a second holder would show up by now
 	if h := lockHolders(t, owner); len(h) != 1 {
 		t.Errorf("lock holders = %v, want exactly one active relay", h)
 	}

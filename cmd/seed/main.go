@@ -1,5 +1,5 @@
 // Command seed fills a running stack with synthetic data through the ingest
-// API: background payment traffic and named attack scenarios. See CLAUDE.md.
+// API: background payment traffic and named attack scenarios. See docs/design/testing.md.
 package main
 
 import (

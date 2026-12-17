@@ -6,9 +6,24 @@ linters:
     - bodyclose
     - misspell
     - unconvert
+    - forbidigo
+  settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.Sleep$
+          msg: >-
+            in tests, wait for a positive signal: poll a condition with a deadline.
+            If this sleep is the poll interval of such a loop, or a deliberate quiet
+            window, keep it with //nolint:forbidigo // <why>.
   exclusions:
     paths:
       - ^gen/
+    rules:
+      # forbidigo guards tests only: services may sleep (backoff, poll intervals).
+      - path-except: _test\.go$
+        linters:
+          - forbidigo
 formatters:
   enable:
     - gofmt
@@ -16,3 +31,7 @@ formatters:
   exclusions:
     paths:
       - ^gen/
+issues:
+  # Report every finding, so one lint run lists all there is to fix.
+  max-issues-per-linter: 0
+  max-same-issues: 0

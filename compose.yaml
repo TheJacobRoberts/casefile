@@ -164,7 +164,7 @@ services:
       BACKOFFICE_URL: http://backoffice:8081
       AGENT_TOKEN: dev-token-triage-agent
       # stub, or a deliberate fault for demos: stub-invalid, stub-unknown-evidence,
-      # stub-loop, stub-hang (see CLAUDE.md, ticket #22).
+      # stub-loop, stub-hang (see docs/design/triage.md, "Agent guardrails").
       TRIAGE_MODEL: ${TRIAGE_MODEL:-stub}
       # Only used with TRIAGE_MODEL=claude, and only by this service: no other
       # service gets the key. Take it from your shell or a gitignored .env (see

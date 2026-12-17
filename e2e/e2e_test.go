@@ -87,7 +87,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		if cond() {
 			return
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }

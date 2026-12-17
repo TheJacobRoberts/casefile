@@ -95,7 +95,7 @@ func TestDynamoStore(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("record never expired")
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 	if existing, err := short.Reserve(ctx, "t1", "exp", other); err != nil || existing != nil {
 		t.Errorf("Reserve over expired record = %+v, %v, want nil, nil", existing, err)

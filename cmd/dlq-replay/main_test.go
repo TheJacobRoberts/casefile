@@ -76,6 +76,6 @@ func TestCommandIsDryRunByDefaultAndRefusesWrongTopic(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("-execute did not publish")
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond) //nolint:forbidigo // poll interval of a deadline loop
 	}
 }

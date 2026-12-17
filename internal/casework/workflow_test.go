@@ -484,7 +484,7 @@ func TestActionsDoNotDeadlockWithScorerOpeningAndAbsorbingCases(t *testing.T) {
 					if waiting > 0 {
 						i = 500
 					} else {
-						time.Sleep(10 * time.Millisecond)
+						time.Sleep(10 * time.Millisecond) //nolint:forbidigo // poll interval while waiting for the lock waiter to appear
 					}
 				}
 			}

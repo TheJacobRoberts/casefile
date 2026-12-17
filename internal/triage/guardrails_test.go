@@ -328,7 +328,7 @@ func TestTimeoutAlsoCoversASlowBackoffice(t *testing.T) {
 func TestCallerCancellationIsNotALimit(t *testing.T) {
 	api := newFake()
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }() //nolint:forbidigo // cancel the caller after the run has started
 	a := agentFor(api, &blockingModel{})
 	a.Limits = triage.Limits{Timeout: time.Minute}
 	out, err := triageWithin(t, a, ctx)
