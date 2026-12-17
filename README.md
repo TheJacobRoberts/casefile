@@ -26,3 +26,7 @@ To measure the agent (verdict accuracy, schema-valid rate, invented evidence, to
 ## Running on AWS (optional)
 
 Local is the default. To show the system on a real cloud for a few hours, [docs/aws-demo.md](docs/aws-demo.md) runs the Compose stack on one EC2 instance with Terraform, reached only through SSM port forwarding, with a budget alert and a teardown check. Nothing in `make verify` touches AWS.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
