@@ -125,7 +125,7 @@ func Topic(base string) string {
 var redpandaOnce lazy[[]string]
 
 // Redpanda returns the seed brokers of the package's shared broker, starting it
-// on first use. Use Topic for topic names. A test that stops or kills the
+// on first use and checking it takes a write (see checkBroker). Use Topic for topic names. A test that stops or kills the
 // broker must use DedicatedRedpanda instead.
 func Redpanda(t *testing.T) []string {
 	t.Helper()
@@ -141,6 +141,9 @@ func Redpanda(t *testing.T) []string {
 		if err != nil {
 			return nil, err
 		}
+		if err := checkBroker(c, []string{broker}); err != nil {
+			return nil, err
+		}
 		return []string{broker}, nil
 	})
 }
@@ -154,6 +157,9 @@ func DedicatedRedpanda(t *testing.T) (*redpanda.Container, []string) {
 	cleanup(t, c, err)
 	broker, err := c.KafkaSeedBroker(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBroker(c, []string{broker}); err != nil {
 		t.Fatal(err)
 	}
 	return c, []string{broker}
