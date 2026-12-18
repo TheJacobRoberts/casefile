@@ -26,6 +26,19 @@ describe("sign-in", () => {
     expect(init.headers).toEqual({ Authorization: "Bearer dev-token-lead-1" });
   });
 
+  it("lists each dev user as a row with name and role, under the development-only warning", () => {
+    setToken(null);
+    render(<App />);
+    expect(
+      screen.getByText("Development sign-in only. These tokens are public; never use this against a real deployment."),
+    ).toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(4);
+    expect(within(rows[2]).getByText("Test Lead One")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("lead")).toBeInTheDocument();
+    expect(within(rows[2]).getByRole("button", { name: "Sign in as lead-1" })).toBeInTheDocument();
+  });
+
   it("accepts a pasted token", async () => {
     setToken(null);
     stub(() => json({ cases: [] }));
