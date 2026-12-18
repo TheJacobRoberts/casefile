@@ -57,13 +57,19 @@ function Section<T>({
   );
 }
 
+function detailValue(v: unknown): string {
+  if (Array.isArray(v)) return v.map((x) => (typeof x === "object" && x !== null ? JSON.stringify(x) : String(x))).join(", ");
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+
+// Fields are separated by semicolons, so a list value can use commas.
 function payloadDetails(payload: CaseEvent["payload"]): string {
   if (!payload) return "";
   if (typeof payload.text === "string") return payload.text;
   return Object.entries(payload)
     .filter(([, v]) => v !== null && v !== "")
-    .map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
-    .join(", ");
+    .map(([k, v]) => `${k.replace(/_/g, " ")}: ${detailValue(v)}`)
+    .join("; ");
 }
 
 export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {

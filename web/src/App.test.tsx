@@ -116,6 +116,7 @@ describe("case detail", () => {
             { id: 2, type: "rule_hit", actor: "scorer", payload: { rule: "card_testing", score: 80 }, at: "2026-01-02T10:00:01Z" },
             { id: 3, type: "commented", actor: "analyst-1", payload: { text: "Looks like testing" }, at: "2026-01-02T10:05:00Z" },
             { id: 4, type: "action_requested", actor: "analyst-1", payload: { kind: "freeze" }, at: "2026-01-02T10:06:00Z" },
+            { id: 5, type: "recommendation", actor: "triage-agent", payload: { verdict: "fraud", evidence_ids: ["c1", "e1"], note: { a: 1 } }, at: "2026-01-02T10:07:00Z" },
           ],
         });
       case "/v1/cases/c1/account":
@@ -168,8 +169,12 @@ describe("case detail", () => {
       "Rule hit",
       "Comment added",
       "Action requested",
+      "AI recommendation (advice only)",
     ]);
     expect(screen.getByText("Looks like testing")).toBeInTheDocument();
+    // Details: fields separated by semicolons, lists as comma-separated values.
+    expect(items[1]).toHaveTextContent("rule: card_testing; score: 80");
+    expect(items[4]).toHaveTextContent('verdict: fraud; evidence ids: c1, e1; note: {"a":1}');
 
     // Account context.
     expect(screen.getByText(/status:/)).toHaveTextContent("status: active");

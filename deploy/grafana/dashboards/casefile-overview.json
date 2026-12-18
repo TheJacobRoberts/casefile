@@ -375,7 +375,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 8,
         "x": 0,
         "y": 22
@@ -419,7 +419,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 8,
         "x": 8,
         "y": 22
@@ -472,7 +472,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 8,
         "x": 16,
         "y": 22
@@ -515,7 +515,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 30
+        "y": 32
       },
       "panels": []
     },
@@ -532,7 +532,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 31
+        "y": 33
       },
       "targets": [
         {
@@ -566,7 +566,7 @@
       "id": 15,
       "type": "timeseries",
       "title": "Consumer lag by partition",
-      "description": "",
+      "description": "Partitions with a committed offset behind the high watermark, one series per lagging partition; empty while every partition is caught up. Lag per group is the panel to the left.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -575,7 +575,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 31
+        "y": 33
       },
       "targets": [
         {
@@ -584,14 +584,15 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (group, partition) (kafka_consumer_group_lag)",
+          "expr": "max by (group, partition) (kafka_consumer_group_lag) > 0",
           "legendFormat": "{{group}} p{{partition}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "min": 0
+          "min": 0,
+          "noValue": "no partition lagging"
         },
         "overrides": []
       },
@@ -618,7 +619,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 31
+        "y": 33
       },
       "targets": [
         {
@@ -661,7 +662,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 39
+        "y": 41
       },
       "targets": [
         {
@@ -714,7 +715,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 39
+        "y": 41
       },
       "targets": [
         {
@@ -757,7 +758,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 39
+        "y": 41
       },
       "targets": [
         {
@@ -800,7 +801,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 47
+        "y": 49
       },
       "targets": [
         {
@@ -843,7 +844,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 47
+        "y": 49
       },
       "targets": [
         {
@@ -886,7 +887,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 47
+        "y": 49
       },
       "targets": [
         {
@@ -925,7 +926,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 55
+        "y": 57
       },
       "panels": []
     },
@@ -942,7 +943,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 56
+        "y": 58
       },
       "targets": [
         {
@@ -985,7 +986,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 56
+        "y": 58
       },
       "targets": [
         {
@@ -1028,7 +1029,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 56
+        "y": 58
       },
       "targets": [
         {
@@ -1070,7 +1071,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 64
+        "y": 66
       },
       "targets": [
         {
@@ -1113,7 +1114,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 64
+        "y": 66
       },
       "targets": [
         {
@@ -1162,7 +1163,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 72
+        "y": 74
       },
       "panels": []
     },
@@ -1179,7 +1180,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 73
+        "y": 75
       },
       "targets": [
         {
@@ -1222,7 +1223,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 73
+        "y": 75
       },
       "targets": [
         {
@@ -1261,7 +1262,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 83
       },
       "panels": []
     },
@@ -1278,7 +1279,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 82
+        "y": 84
       },
       "targets": [
         {
@@ -1321,7 +1322,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 82
+        "y": 84
       },
       "targets": [
         {
@@ -1359,7 +1360,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 90
+        "y": 92
       },
       "panels": []
     },
@@ -1376,7 +1377,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 91
+        "y": 93
       },
       "targets": [
         {
@@ -1419,7 +1420,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 91
+        "y": 93
       },
       "targets": [
         {
@@ -1453,7 +1454,7 @@
       "id": 38,
       "type": "timeseries",
       "title": "Triage model cost (USD, last 1h) by model",
-      "description": "Estimated spend of the triage agent's model calls, from the pricing table in internal/triage/pricing.go (input, output, cache read and cache write tokens each at their rate). The stub costs 0, so this stays flat unless TRIAGE_MODEL=claude.",
+      "description": "Estimated spend of the triage agent's model calls, from the pricing table in internal/triage/pricing.go (input, output, cache read and cache write tokens each at their rate). Models that spent nothing in the hour are left out, so with the stub (which costs 0) the panel reads \"no model spend\" unless TRIAGE_MODEL=claude.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1462,7 +1463,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 99
+        "y": 101
       },
       "targets": [
         {
@@ -1471,14 +1472,15 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (model) (increase(triage_model_cost_usd_total[1h]))",
+          "expr": "sum by (model) (increase(triage_model_cost_usd_total[1h])) > 0",
           "legendFormat": "{{model}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "currencyUSD",
-          "min": 0
+          "min": 0,
+          "noValue": "no model spend"
         },
         "overrides": []
       },
@@ -1496,7 +1498,7 @@
       "id": 39,
       "type": "timeseries",
       "title": "Triage cost per run (USD, avg last 15m)",
-      "description": "Average estimated cost of one triage run (one case, including its retry; a run that fails and is redelivered counts each attempt). Blank when no run finished in the window.",
+      "description": "Average estimated cost of one triage run (one case, including its retry; a run that fails and is redelivered counts each attempt). Reads \"no model spend\" when no run finished in the window or every run cost 0 (the stub).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1505,7 +1507,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 99
+        "y": 101
       },
       "targets": [
         {
@@ -1514,14 +1516,15 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(triage_case_cost_usd_sum[15m])) / sum(increase(triage_case_cost_usd_count[15m])) >= 0",
+          "expr": "sum(increase(triage_case_cost_usd_sum[15m])) / sum(increase(triage_case_cost_usd_count[15m])) > 0",
           "legendFormat": "avg USD per run"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "currencyUSD",
-          "min": 0
+          "min": 0,
+          "noValue": "no model spend"
         },
         "overrides": []
       },
@@ -1548,7 +1551,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 99
+        "y": 101
       },
       "targets": [
         {
@@ -1591,7 +1594,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 107
+        "y": 109
       },
       "targets": [
         {
