@@ -73,3 +73,13 @@ describe("tokens.css behaviour", () => {
     }
   });
 });
+
+describe("button states", () => {
+  const styles = readFileSync("src/styles.css", "utf8");
+  it("has a disabled style that every variant's hover leaves alone", () => {
+    expect(styles).toMatch(/\.btn:disabled\s*\{[^}]*background:[^}]*border-color:[^}]*text-decoration:\s*none/);
+    const hovers = [...styles.matchAll(/^(\.btn[\w-]*:hover[^{]*)\{/gm)].map((m) => m[1].trim());
+    expect(hovers.length).toBeGreaterThanOrEqual(3);
+    for (const sel of hovers) expect(sel, "a hover must not apply to a disabled button").toContain(":not(:disabled)");
+  });
+});

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ComponentProps } from "react";
 
 type Variant = "secondary" | "primary" | "danger";
 
@@ -7,6 +7,6 @@ export function Button({
   type = "button",
   className,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+}: ComponentProps<"button"> & { variant?: Variant }) {
   return <button type={type} className={`btn btn-${variant}${className ? ` ${className}` : ""}`} {...rest} />;
 }

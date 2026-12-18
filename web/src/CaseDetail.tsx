@@ -1,8 +1,11 @@
 import { CaseControls } from "./CaseControls";
 import { useEffect, useRef, useState } from "react";
 import { useMe } from "./me";
-import { formatAmount, formatTime, ruleLabel } from "./format";
+import { formatAmount, formatTime, ruleLabel, statusLabel } from "./format";
 import type { AccountContext, Case, CaseAction, CaseEvent, Recommendation } from "./types";
+import { Badge, STATUS_TONE } from "./ui/Badge";
+import { RelativeTime } from "./ui/RelativeTime";
+import { ScoreMeter } from "./ui/ScoreMeter";
 import { useApi, type Remote } from "./useApi";
 
 const EVENT_LABELS: Record<string, string> = {
@@ -25,6 +28,9 @@ const VERDICT_LABELS: Record<string, string> = {
   legitimate: "Likely legitimate",
   needs_manual_triage: "Needs manual triage",
 };
+
+// One placeholder per field of the status line below, so the skeleton wraps like it.
+const STATUSLINE_FIELDS = ["rule", "score", "status", "assignee", "account", "opened"];
 
 export function eventLabel(type: string): string {
   return EVENT_LABELS[type] ?? type.replace(/_/g, " ");
@@ -118,27 +124,49 @@ export function CaseDetail({
       <h2 tabIndex={-1} ref={heading}>
         Case
       </h2>
-      {kase.state === "loading" && <p role="status">Loading case…</p>}
+      {kase.state === "loading" && (
+        <div className="statusline statusline-loading" role="status" aria-label="Loading case…">
+          {STATUSLINE_FIELDS.map((f) => (
+            <div key={f} aria-hidden="true">
+              <span className="skeleton skeleton-label" />
+              <span className="skeleton skeleton-value" />
+            </div>
+          ))}
+        </div>
+      )}
       {kase.state === "error" && <p role="alert">Could not load case: {kase.message}</p>}
       {kase.state === "ok" && (
-        <dl>
-          <dt>Rule</dt>
-          <dd>{ruleLabel(kase.data.rule)}</dd>
-          <dt>Score</dt>
-          <dd>{kase.data.score}</dd>
-          <dt>Status</dt>
-          <dd>
-            {kase.data.status}
-            {kase.data.resolution ? ` (${kase.data.resolution})` : ""}
-          </dd>
-          <dt>Assignee</dt>
-          <dd>{kase.data.assignee ?? "unassigned"}</dd>
-          <dt>Account</dt>
-          <dd>{kase.data.account_id}</dd>
-          <dt>Created</dt>
-          <dd>{formatTime(kase.data.created_at)}</dd>
-          <dt>Updated</dt>
-          <dd>{formatTime(kase.data.updated_at)}</dd>
+        <dl className="statusline">
+          <div>
+            <dt>Rule</dt>
+            <dd>{ruleLabel(kase.data.rule)}</dd>
+          </div>
+          <div>
+            <dt>Score</dt>
+            <dd>
+              <ScoreMeter score={kase.data.score} />
+            </dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>
+              <Badge tone={STATUS_TONE[kase.data.status] ?? "closed"}>{statusLabel(kase.data.status, kase.data.resolution)}</Badge>
+            </dd>
+          </div>
+          <div>
+            <dt>Assignee</dt>
+            <dd className="mono">{kase.data.assignee ?? "unassigned"}</dd>
+          </div>
+          <div>
+            <dt>Account</dt>
+            <dd className="mono statusline-account">{kase.data.account_id}</dd>
+          </div>
+          <div>
+            <dt>Created</dt>
+            <dd>
+              <RelativeTime iso={kase.data.created_at} />
+            </dd>
+          </div>
         </dl>
       )}
 

@@ -3,7 +3,7 @@ import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { DEV_USERS } from "./auth";
 import { initials, ruleLabel, statusLabel } from "./format";
 import type { Case } from "./types";
-import { Badge, type Tone } from "./ui/Badge";
+import { Badge, STATUS_TONE } from "./ui/Badge";
 import { Chip } from "./ui/Chip";
 import { Icon } from "./ui/Icon";
 import { RelativeTime } from "./ui/RelativeTime";
@@ -37,8 +37,6 @@ export interface QueueView {
   cursor: string | null;
 }
 export const INITIAL_VIEW: QueueView = { status: "open", rule: "", assignee: "", cursor: null };
-
-const STATUS_TONE: Record<string, Tone> = { open: "open", in_review: "review", closed: "closed" };
 
 // True when a key press belongs to the control being typed into or operated.
 function typingIn(target: EventTarget | null): boolean {

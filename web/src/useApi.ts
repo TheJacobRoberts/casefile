@@ -40,12 +40,17 @@ export function useApi<T>(path: string | null, reload = 0): Remote<T> {
   return result.path === path ? result.remote : { state: "loading" };
 }
 
+export type SubmitResult = "ok" | "failed" | "ignored";
+
 export interface Submitter {
   pending: boolean;
   error: string | null;
   // run executes fn unless a request is already in flight (a ref, so even two
-  // clicks in the same tick post once). It resolves true on success.
-  run: (fn: () => Promise<unknown>) => Promise<boolean>;
+  // clicks in the same tick post once). It resolves "ok" or "failed", or
+  // "ignored" when another request was already in flight and fn never ran.
+  run: (fn: () => Promise<unknown>) => Promise<SubmitResult>;
+  // Forgets the last error (a dialog opened or cancelled, so it is not stale).
+  dismiss: () => void;
 }
 
 export function useSubmit(): Submitter {
@@ -53,21 +58,21 @@ export function useSubmit(): Submitter {
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
 
-  async function run(fn: () => Promise<unknown>): Promise<boolean> {
-    if (busy.current) return false;
+  async function run(fn: () => Promise<unknown>): Promise<SubmitResult> {
+    if (busy.current) return "ignored";
     busy.current = true;
     setPending(true);
     setError(null);
     try {
       await fn();
-      return true;
+      return "ok";
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      return false;
+      return "failed";
     } finally {
       busy.current = false;
       setPending(false);
     }
   }
-  return { pending, error, run };
+  return { pending, error, run, dismiss: () => setError(null) };
 }

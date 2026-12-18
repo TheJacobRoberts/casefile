@@ -16,7 +16,7 @@ function ApprovalRow({ action, onDecided }: { action: CaseAction; onDecided: () 
     const ok = await submit.run(() => send("POST", `/v1/actions/${encodeURIComponent(action.id)}/${verb}`, { reason: reason.trim() }));
     // On failure the row stays with the server's message (a 409 means someone
     // else got there first; Refresh updates the list).
-    if (ok) onDecided();
+    if (ok === "ok") onDecided();
   };
 
   const mayApprove = can(me, "approve", { requestedBy: action.requested_by });

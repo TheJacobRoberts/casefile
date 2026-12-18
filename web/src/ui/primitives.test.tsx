@@ -1,7 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Button } from "./Button";
 import { Chip } from "./Chip";
 import { Dialog } from "./Dialog";
 import { Field } from "./Field";
@@ -31,6 +32,14 @@ function DialogHarness() {
   );
 }
 
+describe("Button", () => {
+  it("forwards its ref to the button element", () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(<Button ref={ref}>Go</Button>);
+    expect(ref.current).toBe(screen.getByRole("button", { name: "Go" }));
+  });
+});
+
 describe("Dialog", () => {
   it("opens as a named modal and closes again", async () => {
     render(<DialogHarness />);
@@ -51,6 +60,20 @@ describe("Dialog", () => {
     // The parent's state must follow, or it could never be opened again.
     await userEvent.click(screen.getByRole("button", { name: "Open it" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Escape", () => userEvent.keyboard("{Escape}")],
+    ["Cancel", () => userEvent.click(screen.getByRole("button", { name: "Cancel" }))],
+  ])("returns focus to the button that opened it on %s", async (_name, dismiss) => {
+    render(<DialogHarness />);
+    const opener = screen.getByRole("button", { name: "Open it" });
+    await userEvent.click(opener);
+    await screen.findByRole("dialog");
+    screen.getByRole("button", { name: "Cancel" }).focus(); // focus moved inside, as in a browser
+    await dismiss();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener).toHaveFocus();
   });
 
   it("closes on a click on the backdrop but not inside the dialog", async () => {
