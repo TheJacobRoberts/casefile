@@ -29,4 +29,8 @@ export const CONTRAST_PAIRS: ReadonlyArray<readonly [fg: string, bg: string]> = 
 export const NON_TEXT_PAIRS: ReadonlyArray<readonly [fg: string, bg: string]> = [
   ["--hairline-strong", "--bg"],
   ["--hairline-strong", "--panel"],
+  // Filled score-meter segments, against the page behind the queue.
+  ["--sev-low-fg", "--bg"],
+  ["--sev-med-fg", "--bg"],
+  ["--sev-high-fg", "--bg"],
 ];

@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Chip } from "./Chip";
 import { Dialog } from "./Dialog";
 import { Field } from "./Field";
+import { RelativeTime } from "./RelativeTime";
+import { ScoreMeter } from "./ScoreMeter";
+import { Segmented } from "./Segmented";
+import { severity } from "./severity";
 import { Skeleton } from "./Skeleton";
 import { ToastHost, useToast } from "./Toast";
 
@@ -110,5 +114,71 @@ describe("Chip", () => {
     );
     expect(screen.getByRole("button", { name: "On" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("severity", () => {
+  it.each([
+    [0, "low"],
+    [60, "low"],
+    [69, "low"],
+    [70, "med"],
+    [79, "med"],
+    [80, "high"],
+    [100, "high"],
+  ])("score %i is %s", (score, want) => {
+    expect(severity(score)).toBe(want);
+  });
+});
+
+describe("ScoreMeter", () => {
+  it.each([
+    [60, "Low", 1],
+    [75, "Medium", 2],
+    [90, "High", 3],
+  ])("score %i shows the number, %s severity in words and %i bar segments", (score, word, filled) => {
+    const { container } = render(<ScoreMeter score={score} />);
+    expect(screen.getByText(String(score))).toBeInTheDocument();
+    expect(screen.getByText(`${word} severity`)).toBeInTheDocument();
+    expect(container.querySelectorAll(".meter-on")).toHaveLength(filled);
+    expect(container.querySelectorAll(".meter-seg")).toHaveLength(3);
+  });
+});
+
+describe("Segmented", () => {
+  it("marks the chosen option pressed and reports a change", async () => {
+    const onChange = vi.fn();
+    render(
+      <Segmented
+        label="Status"
+        value="b"
+        onChange={onChange}
+        options={[
+          { value: "a", label: "Alpha" },
+          { value: "b", label: "Beta" },
+        ]}
+      />,
+    );
+    const group = screen.getByRole("group", { name: "Status" });
+    expect(group).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Beta" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Alpha" })).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(screen.getByRole("button", { name: "Alpha" }));
+    expect(onChange).toHaveBeenCalledWith("a");
+  });
+});
+
+describe("RelativeTime", () => {
+  it("shows the age, the exact time on hover and a machine-readable time, and moves on with the clock", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-10T12:00:00Z"));
+    const iso = "2026-03-10T11:56:00Z";
+    render(<RelativeTime iso={iso} />);
+    const el = screen.getByText("4 min ago");
+    expect(el.tagName).toBe("TIME");
+    expect(el).toHaveAttribute("datetime", iso);
+    expect(el).toHaveAttribute("title", new Date(iso).toLocaleString());
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(screen.getByText("7 min ago")).toBeInTheDocument();
   });
 });

@@ -420,7 +420,7 @@ describe("stale responses (#15 review)", () => {
   it("does not show a slow answer for the old filter after a newer one is shown", async () => {
     const resolveOpen = slowOpen();
     render(<App />);
-    await userEvent.selectOptions(await screen.findByLabelText("Status"), "closed");
+    await userEvent.click(await screen.findByRole("button", { name: "Closed" }));
     expect(await screen.findByText("acct-closed")).toBeInTheDocument();
 
     await act(async () => resolveOpen());
@@ -444,7 +444,7 @@ describe("stale responses (#15 review)", () => {
       return json({ cases: [{ ...kase, id: "closed-1", account_id: "acct-closed", status: "closed" }] });
     });
     render(<App />);
-    await userEvent.selectOptions(await screen.findByLabelText("Status"), "closed");
+    await userEvent.click(await screen.findByRole("button", { name: "Closed" }));
     await act(async () => resolveOpen());
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText("acct-open")).toBeNull();
@@ -464,7 +464,7 @@ describe("stale responses (#15 review)", () => {
     });
     render(<App />);
     expect(await screen.findByText("acct-open")).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText("Status"), "closed");
+    await userEvent.click(screen.getByRole("button", { name: "Closed" }));
     expect(await screen.findByText(/Loading cases/)).toBeInTheDocument();
     expect(screen.queryByText("acct-open")).toBeNull();
   });

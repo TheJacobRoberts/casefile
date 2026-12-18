@@ -60,58 +60,123 @@ describe("sign-in", () => {
 
 describe("queue", () => {
   it("lists cases with their fields", async () => {
-    stub(() => json({ cases: [kase, { ...kase, id: "c2", rule: "velocity_burst", score: 60, assignee: "analyst-2" }] }));
+    stub(() => json({ cases: [kase, { ...kase, id: "c2", rule: "velocity_burst", score: 60, assignee: "analyst-2", status: "in_review" }] }));
     render(<App />);
-    const rows = await screen.findAllByRole("row");
+    await screen.findByRole("link", { name: "card testing" });
+    const rows = screen.getAllByRole("row");
     expect(rows).toHaveLength(3);
     const first = within(rows[1]);
-    expect(first.getByText("card testing")).toBeInTheDocument();
+    expect(first.getByRole("link", { name: "card testing" })).toBeInTheDocument();
     expect(first.getByText("80")).toBeInTheDocument();
+    expect(first.getByText("High severity")).toBeInTheDocument();
     expect(first.getByText("open")).toBeInTheDocument();
     expect(first.getByText("unassigned")).toBeInTheDocument();
-    expect(first.getByText("acct-9")).toBeInTheDocument();
-    expect(within(rows[2]).getByText("analyst-2")).toBeInTheDocument();
+    expect(first.getByText("acct-9")).toHaveAttribute("title", "acct-9");
+    const second = within(rows[2]);
+    expect(second.getByText("60")).toBeInTheDocument();
+    expect(second.getByText("Low severity")).toBeInTheDocument();
+    expect(second.getByText("in review")).toBeInTheDocument();
+    expect(second.getByText("analyst-2")).toBeInTheDocument();
   });
 
-  it("changes the request when filters change", async () => {
+  it("keeps the order the server sent, whatever the scores", async () => {
+    stub(() =>
+      json({
+        cases: [
+          { ...kase, id: "c1", account_id: "acct-low", score: 60 },
+          { ...kase, id: "c2", account_id: "acct-high", score: 95 },
+          { ...kase, id: "c3", account_id: "acct-mid", score: 75 },
+        ],
+      }),
+    );
+    render(<App />);
+    await screen.findByText("acct-low");
+    const accounts = screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[4].textContent);
+    expect(accounts).toEqual(["acct-low", "acct-high", "acct-mid"]);
+  });
+
+  it("changes the request when filters change, always sending the status", async () => {
     stub(() => json({ cases: [kase] }));
     render(<App />);
-    await screen.findByRole("table");
+    await screen.findByRole("link", { name: "card testing" });
     expect(requested().at(-1)!.search).toBe("?status=open");
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("aria-pressed", "true");
 
-    await userEvent.selectOptions(screen.getByLabelText("Status"), "closed");
+    await userEvent.click(screen.getByRole("button", { name: "Closed" }));
     await waitFor(() => expect(requested().at(-1)!.searchParams.get("status")).toBe("closed"));
+    expect(screen.getByRole("button", { name: "Closed" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("aria-pressed", "false");
 
-    await userEvent.selectOptions(screen.getByLabelText("Rule"), "device_sharing");
+    await userEvent.click(screen.getByRole("button", { name: "device sharing" }));
     await waitFor(() => expect(requested().at(-1)!.searchParams.get("rule")).toBe("device_sharing"));
 
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "unassigned");
+    await userEvent.click(screen.getByRole("button", { name: "Unassigned" }));
     await waitFor(() => expect(requested().at(-1)!.searchParams.get("assignee")).toBe("unassigned"));
 
-    await userEvent.selectOptions(screen.getByLabelText("Status"), "All");
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    await waitFor(() => expect(requested().at(-1)!.searchParams.get("assignee")).toBe("analyst-2"));
+    expect(screen.getByRole("button", { name: "Unassigned" })).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "All" }));
     await waitFor(() => {
       const last = requested().at(-1)!;
       expect(last.searchParams.get("status")).toBe("");
       expect(last.searchParams.get("rule")).toBe("device_sharing");
+      expect(last.searchParams.get("assignee")).toBe("analyst-2");
     });
+
+    // Pressing a pressed chip clears that filter; the status is still sent.
+    await userEvent.click(screen.getByRole("button", { name: "device sharing" }));
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    await waitFor(() => expect(requested().at(-1)!.search).toBe("?status="));
   });
 
-  it("shows an empty state", async () => {
+  it("says which filters excluded the cases, for each filter", async () => {
     stub(() => json({ cases: [] }));
     render(<App />);
     expect(await screen.findByText("No cases match these filters.")).toBeInTheDocument();
+    expect(screen.getByText("Filtered by status open.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "velocity burst" }));
+    expect(await screen.findByText("Filtered by status open, rule velocity burst.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    expect(await screen.findByText("Filtered by status open, rule velocity burst, assignee analyst-2.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "In review" }));
+    expect(await screen.findByText(/^Filtered by status in review, rule velocity burst/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "velocity burst" }));
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    await userEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(await screen.findByText("The queue is clear.")).toBeInTheDocument();
+    expect(screen.getByText("No filters are set.")).toBeInTheDocument();
+    expect(screen.queryByText("No cases match these filters.")).toBeNull();
   });
 
-  it("shows an error", async () => {
+  it("shows an error, with the table and filters still in place", async () => {
     stub(() => json({ error: "internal error" }, 500));
     render(<App />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load cases: internal error");
+    expect(screen.getByRole("columnheader", { name: "Score" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
   });
 
-  it("shows loading before the response arrives", () => {
+  it("shows skeleton rows and announces loading before the response arrives", async () => {
     stub(() => new Promise<Response>(() => {}) as unknown as Response);
     render(<App />);
     expect(screen.getByRole("status")).toHaveTextContent("Loading cases");
+    expect(screen.getByRole("table")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("columnheader", { name: "Score" })).toBeInTheDocument();
+    expect(document.querySelectorAll(".row-skeleton")).toHaveLength(8);
+  });
+
+  it("shows the exact time on hover and a relative age", async () => {
+    stub(() => json({ cases: [{ ...kase, created_at: new Date(Date.now() - 4 * 60_000 - 5_000).toISOString() }] }));
+    render(<App />);
+    const age = await screen.findByText(/min ago/);
+    expect(age).toHaveTextContent(/^[34] min ago$/);
+    expect(age.closest("time")).toHaveAttribute("title", new Date(age.closest("time")!.getAttribute("datetime")!).toLocaleString());
   });
 });
 

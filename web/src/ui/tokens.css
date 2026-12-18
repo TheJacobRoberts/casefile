@@ -88,6 +88,19 @@
   --width-page: 64rem;
   --width-rail: 5rem;
   --width-menu: 14rem;
+  --width-queue: 37rem;
+  --width-filter-label: 5.5rem;
+  --width-case: 34rem;
+  --row-height: 2.5rem;
+  --col-rule: 8rem;
+  --col-score: 6rem;
+  --col-status: 9.5rem;
+  --col-assignee: 5rem;
+  --col-age: 6.5rem;
+  --score-num-width: 3ch;
+  --meter-seg: 0.75rem;
+  --meter-height: 0.25rem;
+  --initials-size: 1.75rem;
 
   /* Motion: short ease-out, switched off by prefers-reduced-motion */
   --dur-fast: 120ms;

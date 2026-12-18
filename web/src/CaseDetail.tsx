@@ -1,5 +1,5 @@
 import { CaseControls } from "./CaseControls";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMe } from "./me";
 import { formatAmount, formatTime, ruleLabel } from "./format";
 import type { AccountContext, Case, CaseAction, CaseEvent, Recommendation } from "./types";
@@ -72,9 +72,26 @@ function payloadDetails(payload: CaseEvent["payload"]): string {
     .join("; ");
 }
 
-export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
+export function CaseDetail({
+  id,
+  onBack,
+  onChanged,
+  focusHeading,
+}: {
+  id: string;
+  // Present on the two-page layout; beside the queue there is nothing to go back to.
+  onBack?: () => void;
+  // Called after a mutation, so a queue shown beside the case can refetch.
+  onChanged?: () => void;
+  // Move focus to the heading on open (the two-page layout replaced the queue).
+  focusHeading?: boolean;
+}) {
   const base = `/v1/cases/${encodeURIComponent(id)}`;
   const me = useMe();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (focusHeading) heading.current?.focus();
+  }, [focusHeading]);
   // Bumped after every mutation so case, timeline, account and actions refetch.
   const [reload, setReload] = useState(0);
   const kase = useApi<Case>(base, reload);
@@ -85,18 +102,22 @@ export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
 
   return (
     <article>
-      <p>
-        <a
-          href="#/"
-          onClick={(e) => {
-            e.preventDefault();
-            onBack();
-          }}
-        >
-          Back to queue
-        </a>
-      </p>
-      <h2>Case</h2>
+      {onBack && (
+        <p>
+          <a
+            href="#/"
+            onClick={(e) => {
+              e.preventDefault();
+              onBack();
+            }}
+          >
+            Back to queue
+          </a>
+        </p>
+      )}
+      <h2 tabIndex={-1} ref={heading}>
+        Case
+      </h2>
       {kase.state === "loading" && <p role="status">Loading case…</p>}
       {kase.state === "error" && <p role="alert">Could not load case: {kase.message}</p>}
       {kase.state === "ok" && (
@@ -127,7 +148,10 @@ export function CaseDetail({ id, onBack }: { id: string; onBack: () => void }) {
           me={me}
           account={account.state === "ok" ? account.data : undefined}
           actions={actions.state === "ok" ? actions.data.actions : undefined}
-          onChanged={() => setReload((n) => n + 1)}
+          onChanged={() => {
+            setReload((n) => n + 1);
+            onChanged?.();
+          }}
         />
       )}
 
