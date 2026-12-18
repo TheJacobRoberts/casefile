@@ -9,6 +9,7 @@ How each part of the system works, as built: contracts, invariants, failure beha
 | Kafka delivery | [kafka.md](kafka.md) | Partition leases and rebalance safety, batched commits and the load test, dead letters and replay, startup topics |
 | Casework and audit | [casework.md](casework.md) | Shared schema, identity and permissions, transactional outbox, timeline, account context, four-eyes actions, audit log query API |
 | Analyst UI | [ui.md](ui.md) | `web/` stack, views, permission mirror, tests |
+| UI redesign | [ui-redesign.md](ui-redesign.md) | Plan for restyling `web/`: direction, screens, constraints, build order |
 | Observability | [observability.md](observability.md) | Tracing, metrics catalogue, dashboards, alerts and runbooks |
 | Triage agent | [triage.md](triage.md) | Agent loop and tools, guardrails, Claude adapter, cost metrics, evals |
 | Deployment | [deploy.md](deploy.md) | kind cluster, optional AWS demo |
