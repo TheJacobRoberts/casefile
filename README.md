@@ -78,7 +78,7 @@ Contexts share no code except `internal/platform` and talk through Kafka events 
 
 Shot list for the recording:
 
-1. Record on a fresh stack, because `make demo` already freezes its own case and the page would then offer "Request unfreeze": `make down`, `make up`, then `make seed-card-testing`. Five small payments go in through ingest.
+1. Start from a fresh stack with `make down`, `make up`, then `make seed-card-testing`. Five small payments go in through ingest. (`make demo` freezes its own case, so on a stack it has run on, the page offers "Request unfreeze" instead.)
 2. Run `make web-dev`, open http://localhost:5173 and sign in as `analyst-1`. The new case is the only `card_testing` case in the queue (every demo case scores 60 and the queue sorts by score, then age, so it is not at the top on a stack that has run before).
 3. Open the case: the AI recommendation (verdict, reasoning, cited evidence), the account's recent payments (the table has a device column), linked accounts, and the timeline.
 4. As `analyst-1`, use "Request freeze".
@@ -99,7 +99,7 @@ Taken with `make screenshots` against the Compose stack after `make demo`, with 
 
 ![Approvals page with one pending freeze request](docs/images/approvals.png)
 
-**The Grafana overview** (top three rows) during three minutes of synthetic traffic: all five services up, request rates and latency, consumer lag, scoring latency and the outbox.
+**The Grafana overview** (top three rows) after two minutes of synthetic traffic: all five services up, request rates and latency, consumer lag, scoring latency and the outbox.
 
 ![Grafana overview dashboard: health, requests and latency, pipeline](docs/images/grafana.png)
 
@@ -131,7 +131,7 @@ Measured on one laptop on 2026-12-14: Apple M5, 10 cores, 24 GiB RAM, Docker Des
 - **800 payments/s** went through ingest and kept up end to end for 3 minutes on a warmed-up stack: HTTP p50 about 9 ms, p99 between 82 and 244 ms across the batched runs, no errors, scorer and backoffice lag under 50 records in the batched 3-minute run. It is the rate that passed every time. Only about 3.5% of the payments reached the case path (the mix fires few rules), so the outbox, relay and triage were not stressed.
 - 1,000/s passed once (p99 110 ms) and failed once (p99 267 ms). 1,200/s and up collapses.
 - **First bottleneck:** the scorer and the backoffice projector committed a Kafka offset after every record. At 1,000/s their lag grew to about 7,000 records and did not recover. Batching commits (still only after the handler succeeded) kept it under 100 in the 3-minute run (under 200 in the step ramp). It did not make ingest p99 reliably better.
-- Each cell is a single run, and p99 near the limit varies 2x to 3x between identical runs. These are development-stack numbers, not production numbers.
+- Each cell is a single run, and p99 near the limit varies 2x to 3x between identical runs. All of it was measured on a development stack.
 
 Method, tables, evidence and caveats: [docs/performance.md](docs/performance.md).
 
@@ -146,13 +146,13 @@ Method, tables, evidence and caveats: [docs/performance.md](docs/performance.md)
 
 ## Incident review
 
-A drill on the local stack: one malformed record on `payments.events` stopped both consumers, so nothing behind it was scored; lag grew without bound (1,640 per group after about 6 minutes) and the only remedy was a manual offset skip. The fix moves such records to a dead-letter topic, commits past them and keeps going, with a replay tool and alerts. In the same drill afterwards, lag stayed at 0. See [the review](docs/incidents/2026-12-14-poison-event-stalls-consumers.md) and the [runbook](docs/runbooks/dead-letter-queue.md).
+In a drill on the local stack, one malformed record on `payments.events` stopped both consumers, so nothing behind it was scored. Lag grew without bound (1,640 per group after about 6 minutes), and the only remedy was a manual offset skip. The fix moves such records to a dead-letter topic, commits past them and keeps going, with a replay tool and alerts. In the same drill afterwards, lag stayed at 0. See [the review](docs/incidents/2026-12-14-poison-event-stalls-consumers.md) and the [runbook](docs/runbooks/dead-letter-queue.md).
 
 ## At 10 times the scale
 
-What would change, not what is done. The measured ceiling is about 800 payments/s end to end on a laptop, so 10 times is 8,000/s and needs a different deployment, not tuning.
+None of this is built. The measured ceiling is about 800 payments/s end to end on a laptop, so 10 times is 8,000/s. Tuning this deployment won't get there; it needs a different one.
 
-- **Ingest.** It broke at about 1,000 to 1,200/s with the consumers running, from a queueing spiral across ingest, DynamoDB Local and shared CPU. It would need an in-flight cap that sheds load with 503, profiling under load, several replicas behind a load balancer, and real DynamoDB and a multi-broker Kafka, which would change the picture.
+- **Ingest.** It broke at about 1,000 to 1,200/s with the consumers running, from a queueing spiral across ingest, DynamoDB Local and shared CPU. It would need an in-flight cap that sheds load with 503, profiling under load, and several replicas behind a load balancer. Real DynamoDB and a multi-broker Kafka would also move the point where it breaks.
 - **Partitions and consumers.** `payments.events` has 6 partitions, so at most 6 scorers or projectors do useful work. Scaling out means more partitions (which changes key-to-partition mapping, so plan it) and then more consumer replicas. Today every service runs one replica.
 - **Outbox relay.** One relay is active at a time (an advisory lock) and publishes rows in order, so a row that cannot be published blocks the rows behind it. The load test did not stress it. At higher case volume it would need partitioned relays, for example by key range, and a stuck-row policy.
 - **Dedupe state.** The 24-hour dedupe tables are sized by extrapolation, not tested. The performance doc measured 32.8 MB of Redis and 46 MB of Postgres after about 213,000 events and extrapolated that linearly to about 13 GB and 18 GB at 1,000/s (86 million events a day). Scaled linearly to 8,000/s (about 690 million events a day, 8 times as much) that is roughly 100 GB of Redis and 150 GB of Postgres for `firstseen` keys and `processed_events`. They would need sharded Redis, partitioned and pruned `processed_events`, and probably a shorter dedupe window.
@@ -166,7 +166,7 @@ What would change, not what is done. The measured ceiling is about 800 payments/
 - **Single tenant in practice.** Every table has `tenant_id`, but the backoffice API serves one tenant.
 - **Context boundaries are by convention.** There is no import-lint, and `accounts` and `cases` are a shared schema that couples scoring and casework (both recorded in the ADRs).
 - **Idempotency edge cases.** The scorer's dedupe retention only approximately equals the key's lifetime. A retry late in the TTL, or consumer lag longer than the time left, can treat a duplicate as new or a reused key as a duplicate. The exact fix (carry the key's reservation time in the event) is a known follow-up.
-- **Not looked at by a human in a browser:** the UI, the Grafana dashboard and Jaeger were checked through their APIs and builds only.
+- **Jaeger was never looked at in a browser.** Traces were checked through its API only. The UI and the Grafana dashboard are checked from `make screenshots`.
 - **No Alertmanager.** Alerts show in the Prometheus UI and are sent nowhere.
 - **kind has no ingress or TLS.** It runs single replicas and does not deploy the web UI.
 - **The AWS demo was applied once** (2026-12-17) and destroyed the same day. It ran end to end, but SSM Run Command was refused on that account (cause unconfirmed), so `scripts/aws.sh run` and `stats` did not work there; billing and memory use were not checked.
