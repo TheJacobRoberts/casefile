@@ -86,6 +86,8 @@
   --width-dialog: 26rem;
   --width-toast: 22rem;
   --width-page: 64rem;
+  --width-rail: 5rem;
+  --width-menu: 14rem;
 
   /* Motion: short ease-out, switched off by prefers-reduced-motion */
   --dur-fast: 120ms;

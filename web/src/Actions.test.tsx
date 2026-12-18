@@ -129,7 +129,7 @@ describe("role-aware controls on the case page", () => {
     expect(screen.queryByLabelText("Reassign to")).toBeNull();
     expect(screen.queryByRole("button", { name: /approve|reject/i })).toBeNull();
     expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull();
-    expect(screen.getByText("Test Analyst One (analyst)")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Test Analyst One analyst" })).toBeInTheDocument();
   });
 
   it("shows a lead reassign and the approvals link", async () => {

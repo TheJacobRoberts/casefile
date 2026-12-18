@@ -2,8 +2,9 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Approvals } from "./Approvals";
 import { CaseDetail } from "./CaseDetail";
 import { Queue } from "./Queue";
+import { Shell } from "./Shell";
 import { SignIn } from "./SignIn";
-import { getToken, setToken, subscribe } from "./auth";
+import { getToken, subscribe } from "./auth";
 import { MeContext } from "./me";
 import { can } from "./permissions";
 import type { Me } from "./types";
@@ -35,41 +36,12 @@ function SignedIn() {
   const match = /^#\/cases\/([^/]+)$/.exec(hash);
   return (
     <MeContext.Provider value={me}>
-      <main>
-        <header>
-          <h1>Casefile</h1>
-          <span className="banner">dev sign-in</span>
-          <nav>
-            <a
-              href="#/"
-              onClick={(e) => {
-                e.preventDefault();
-                go("#/");
-              }}
-            >
-              Queue
-            </a>{" "}
-            {can(user, "approve", { requestedBy: "someone" }) && (
-              <a
-                href="#/approvals"
-                onClick={(e) => {
-                  e.preventDefault();
-                  go("#/approvals");
-                }}
-              >
-                Approvals
-              </a>
-            )}
-          </nav>
-          {user && (
-            <span>
-              {user.display_name || user.id} ({user.role})
-            </span>
-          )}
-          <button type="button" onClick={() => setToken(null)}>
-            Sign out
-          </button>
-        </header>
+      <Shell
+        section={hash === "#/approvals" ? "approvals" : "queue"}
+        user={user}
+        showApprovals={can(user, "approve", { requestedBy: "someone" })}
+        go={go}
+      >
         {me.state === "error" && <p role="alert">Could not load your account: {me.message}</p>}
         {match ? (
           <CaseDetail id={match[1]} onBack={() => go("#/")} />
@@ -78,7 +50,7 @@ function SignedIn() {
         ) : (
           <Queue onOpen={(id) => go(`#/cases/${id}`)} />
         )}
-      </main>
+      </Shell>
     </MeContext.Provider>
   );
 }

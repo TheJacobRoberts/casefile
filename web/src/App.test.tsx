@@ -292,3 +292,164 @@ describe("case detail", () => {
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });
+
+describe("shell", () => {
+  const empty: Handler = () => json({ cases: [] });
+  // Enough of every endpoint for the queue, a case and approvals to render.
+  const shellBackend: Handler = (url) => {
+    switch (url.pathname) {
+      case "/v1/cases/c1":
+        return json(kase);
+      case "/v1/cases/c1/events":
+        return json({ events: [] });
+      case "/v1/cases/c1/account":
+        return json({ account_id: "acct-9", status: "active", payments: [], devices: [], linked_accounts: [] });
+      case "/v1/cases/c1/actions":
+      case "/v1/actions":
+        return json({ actions: [] });
+      default:
+        return json({ cases: [] });
+    }
+  };
+
+  it("shows the rail and the top strip on the queue, a case and approvals", async () => {
+    stub(shellBackend);
+    session.me = USERS.lead;
+    render(<App />);
+    for (const hash of ["#/", "#/cases/c1", "#/approvals"]) {
+      window.location.hash = hash;
+      expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Queue" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /Test Lead One/ })).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    }
+  });
+
+  it("marks the active location with aria-current, and Queue stays active on a case", async () => {
+    stub(shellBackend);
+    session.me = USERS.lead;
+    render(<App />);
+    const queue = await screen.findByRole("link", { name: "Queue" });
+    expect(queue).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Approvals" })).not.toHaveAttribute("aria-current");
+    window.location.hash = "#/cases/c1";
+    await screen.findByRole("heading", { name: "Case" });
+    expect(screen.getByRole("link", { name: "Queue" })).toHaveAttribute("aria-current", "page");
+    window.location.hash = "#/approvals";
+    await waitFor(() => expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("aria-current", "page"));
+    expect(screen.getByRole("link", { name: "Queue" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("hides the Approvals link from analysts", async () => {
+    stub(empty);
+    render(<App />);
+    await screen.findByRole("button", { name: /Test Analyst One/ });
+    expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull();
+  });
+
+  it("opens the identity menu by keyboard, shows name and role, and closes on Escape", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("group", { name: "Account" });
+    expect(within(menu).getByText("Test Analyst One")).toBeInTheDocument();
+    expect(within(menu).getByText("analyst")).toBeInTheDocument();
+    expect(within(menu).getByText("analyst-1")).toBeInTheDocument();
+    expect(within(menu).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  });
+
+  it("returns focus to the menu button on Escape from inside the menu", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+  });
+
+  it("closes the identity menu on a click outside it", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    await userEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(document.body);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes the identity menu when focus leaves it", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveFocus();
+    await userEvent.tab();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps the identity menu open when the pointer goes down on its own text", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    await userEvent.click(trigger);
+    const menu = screen.getByRole("group", { name: "Account" });
+    await userEvent.pointer({ keys: "[MouseLeft>]", target: within(menu).getByText("Test Analyst One") });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+
+  it("still offers Sign out when the account lookup fails", async () => {
+    stub(empty);
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      return Promise.resolve(url.pathname === "/v1/me" ? json({ error: "boom" }, 500) : empty(url));
+    });
+    render(<App />);
+    expect(await screen.findByText("Could not load your account: boom")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Account" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(sessionStorage.getItem("casefile.dev-token")).toBeNull();
+  });
+
+  it("signs out: clears the token and returns to sign-in", async () => {
+    stub(empty);
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Test Analyst One/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(sessionStorage.getItem("casefile.dev-token")).toBeNull();
+  });
+
+  it("keeps the theme toggle in the rail, switching and remembering the theme", async () => {
+    stub(empty);
+    render(<App />);
+    await screen.findByRole("button", { name: /Test Analyst One/ });
+    await userEvent.click(within(screen.getByRole("group", { name: "Theme" })).getByRole("button", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("casefile.theme")).toBe("dark");
+    localStorage.removeItem("casefile.theme");
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("labels the development sign-in strip", async () => {
+    stub(empty);
+    render(<App />);
+    expect(await screen.findByText("Development sign-in")).toBeInTheDocument();
+  });
+});

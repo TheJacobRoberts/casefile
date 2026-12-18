@@ -18,11 +18,26 @@ main { max-width: var(--width-page); margin: 0 auto; padding: var(--space-4); }
 }
 :focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
 
-/* Shell (restyled in a later ticket; tokens only for now) */
-header { display: flex; align-items: center; gap: var(--space-4); border-bottom: var(--border) solid var(--hairline); padding: 0 var(--space-4); background: var(--panel); }
-header h1 { margin: var(--space-2) 0; font-size: var(--text-16); margin-right: auto; }
-nav { display: flex; gap: var(--space-4); }
-.banner { background: var(--warn-bg); color: var(--warn-fg); border: var(--border) solid var(--warn-border); border-radius: var(--radius-control); padding: 0 var(--space-2); font-size: var(--text-12); }
+/* Shell */
+.shell { display: flex; min-height: 100vh; }
+.shell-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rail { position: sticky; top: 0; align-self: flex-start; height: 100vh; width: var(--width-rail); flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-2); overflow-y: auto; background: var(--panel); border-right: var(--border) solid var(--hairline); }
+.rail .rail-brand { font-size: var(--text-13); }
+.rail-nav { display: flex; flex-direction: column; gap: var(--space-1); align-self: stretch; flex: 1; }
+.rail-link { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-1); border-radius: var(--radius-control); color: var(--ink-muted); font-size: var(--text-12); text-decoration: none; transition: background-color var(--dur-fast) var(--ease); }
+.rail-link:hover { background: var(--accent-wash); color: var(--ink); }
+.rail-link[aria-current="page"] { color: var(--accent); background: var(--accent-wash); font-weight: var(--weight-strong); }
+.rail-link[aria-current="page"]::before { content: ""; position: absolute; left: calc(var(--space-2) * -1); top: var(--space-1); bottom: var(--space-1); width: calc(var(--focus-width) * 2); background: var(--accent); border-radius: var(--radius-control); }
+.rail .segmented { flex-direction: column; }
+.rail .segmented button + button { border-left: 0; border-top: var(--border) solid var(--hairline-strong); }
+.rail .segmented button[aria-pressed="true"] { box-shadow: inset calc(var(--focus-width) * 2) 0 0 var(--accent); }
+.dev-strip { display: flex; align-items: center; justify-content: center; gap: var(--space-2); margin: 0; padding: 0 var(--space-4); background: var(--warn-bg); color: var(--warn-fg); border-bottom: var(--border) solid var(--warn-border); font-size: var(--text-12); font-weight: var(--weight-medium); }
+.topbar { display: flex; align-items: center; justify-content: flex-end; min-height: calc(var(--control-height) + var(--space-2)); padding: 0 var(--space-4); background: var(--panel); border-bottom: var(--border) solid var(--hairline); }
+.identity { position: relative; }
+.identity-trigger { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-height); padding: 0 var(--space-2); border: var(--border) solid transparent; border-radius: var(--radius-control); background: transparent; color: var(--ink); cursor: pointer; font: inherit; }
+.identity-trigger:hover, .identity-trigger[aria-expanded="true"] { background: var(--accent-wash); }
+.identity-menu { position: absolute; right: 0; top: 100%; z-index: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: var(--width-menu); margin-top: var(--space-1); padding: var(--space-3); background: var(--panel); border: var(--border) solid var(--hairline-strong); border-radius: var(--radius-panel); box-shadow: var(--shadow-float); }
+.identity-who { display: flex; flex-direction: column; margin: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-2); }
 .hint { color: var(--ink-muted); font-size: var(--text-13); margin-top: 0; }
 table { border-collapse: collapse; width: 100%; margin-bottom: var(--space-4); }
