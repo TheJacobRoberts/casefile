@@ -1,0 +1,61 @@
+{
+ "id": "ct-07-five-small-payments-established-account",
+ "label": "ambiguous",
+ "expected": [
+  "legitimate",
+  "needs_manual_triage"
+ ],
+ "live": true,
+ "summary": "An established account makes five payments of 3.50 to 4.99 in nine minutes from its usual device. Few payments, no linked accounts; the rule's closed cases split 3 and 3. Leans legitimate, but not clear.",
+ "rule": "card_testing",
+ "score": 60,
+ "account_id": "acct-502861",
+ "created_at": "2026-11-13T21:17:44Z",
+ "payments": [
+  {
+   "count": 20,
+   "amounts": [
+    1500,
+    2900,
+    8900,
+    4400
+   ],
+   "devices": [
+    "dev-ab31cd"
+   ],
+   "every": "168h",
+   "ends": "-48h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    499,
+    499,
+    350,
+    499,
+    420
+   ],
+   "devices": [
+    "dev-ab31cd"
+   ],
+   "every": "110s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-ab31cd",
+   "first_seen": "-3400h"
+  }
+ ],
+ "similar": [
+  {
+   "count": 3,
+   "resolution": "fraud"
+  },
+  {
+   "count": 3,
+   "resolution": "legitimate"
+  }
+ ]
+}

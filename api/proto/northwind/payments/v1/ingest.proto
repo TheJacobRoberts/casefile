@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package northwind.payments.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// PaymentIngestService accepts payment events over gRPC with the same
+// behaviour as POST /v1/payments.
+//
+// The idempotency key (1 to 255 characters) is required and is sent as the
+// "idempotency-key" request metadata entry, the counterpart of the HTTP
+// Idempotency-Key header. Keys are shared with HTTP: a key first used over one
+// transport replays over the other.
+service PaymentIngestService {
+  // SubmitPayment validates and publishes one payment.
+  //
+  // Errors: INVALID_ARGUMENT for a missing or malformed key or an invalid
+  // payment (the failing fields are listed in a BadRequest detail);
+  // ALREADY_EXISTS when the key was used with a different payload;
+  // UNAVAILABLE when the publish or the key store failed, so retry with the
+  // same key and payload.
+  rpc SubmitPayment(SubmitPaymentRequest) returns (SubmitPaymentResponse);
+}
+
+message SubmitPaymentRequest {
+  string account_id = 1;
+  // Amount in minor units (cents). Must be positive.
+  int64 amount_minor = 2;
+  // One of USD, EUR, GBP.
+  string currency = 3;
+  // Device the payment came from. Optional.
+  string device_id = 4;
+  // When the payment happened. Defaults to the time of ingest.
+  google.protobuf.Timestamp occurred_at = 5;
+}
+
+message SubmitPaymentResponse {
+  string event_id = 1;
+  string account_id = 2;
+  // True when the key had already completed with the same payload and nothing
+  // was published.
+  bool replayed = 3;
+}

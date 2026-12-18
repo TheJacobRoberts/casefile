@@ -1,0 +1,73 @@
+name: ci
+
+on: push
+
+jobs:
+  verify:
+    name: lint, generate-check, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.tool.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # kubeconform downloads the Kubernetes schemas on first use; cache them so
+      # make k8s-validate (part of make verify) mostly runs offline. The key
+      # follows the schema version set in the script.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/kubeconform
+          key: kubeconform-${{ hashFiles('scripts/k8s-validate.sh') }}
+      # Same target developers run locally. The runner has Docker, which the
+      # testcontainers integration tests need.
+      - run: df -h / /var/lib/docker
+      - run: make verify
+      # The private-repo runner's disk is small; this shows how close the run
+      # came to filling it (see storage_min_free_bytes in testsupport).
+      - if: always()
+        run: df -h / /var/lib/docker
+
+  # Terraform for the optional AWS demo: formatting, validate and tflint, with
+  # no AWS credentials and no AWS calls. Not part of make verify because the
+  # first run downloads the AWS provider (hundreds of MB); the cache keeps it
+  # to once.
+  terraform:
+    name: terraform validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/terraform-plugins
+            .cache/tflint
+          key: terraform-${{ hashFiles('deploy/terraform/.terraform.lock.hcl', 'deploy/terraform/.tflint.hcl', 'scripts/terraform.sh') }}
+      # The token only lifts GitHub's rate limit on the tflint plugin download.
+      - run: make tf-validate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  image:
+    name: image build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [ingest, scorer, backoffice, outbox-relay, triage-agent, migrate]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          build-args: SERVICE=${{ matrix.service }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

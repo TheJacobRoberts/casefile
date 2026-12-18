@@ -1,0 +1,259 @@
+name: casefile
+
+services:
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.18
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --kafka-addr=internal://0.0.0.0:29092,external://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:29092,external://localhost:9092
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: casefile
+      POSTGRES_PASSWORD: casefile
+      POSTGRES_DB: casefile
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U casefile -d casefile"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports:
+      - "8000:8000"
+
+  # Trace store and UI (http://localhost:16686). Accepts OTLP over HTTP on 4318
+  # (and gRPC on 4317); traces are kept in memory and lost on restart.
+  jaeger:
+    image: jaegertracing/jaeger:2.18.0
+    ports:
+      - "16686:16686"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:16686/ || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: applies migrations as the database owner, sets the application
+  # role's password and loads the DEVELOPMENT fixture users. Only this service
+  # holds the owner credentials; the services below connect as casefile_app.
+  migrate:
+    build:
+      context: .
+      args:
+        SERVICE: migrate
+    environment:
+      MIGRATE_DATABASE_URL: postgres://casefile:casefile@postgres:5432/casefile
+      APP_DB_PASSWORD: casefile_app
+      SEED_DEV_USERS: "true"
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ingest:
+    build:
+      context: .
+      args:
+        SERVICE: ingest
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      KAFKA_BROKERS: redpanda:29092
+      HTTP_ADDR: ":8080"
+      GRPC_ADDR: ":9090"
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    depends_on:
+      jaeger:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      dynamodb:
+        condition: service_started
+
+  scorer:
+    build:
+      context: .
+      args:
+        SERVICE: scorer
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      KAFKA_BROKERS: redpanda:29092
+      DATABASE_URL: postgres://casefile_app:casefile_app@postgres:5432/casefile
+      REDIS_ADDR: redis:6379
+      HTTP_ADDR: ":8082"
+      COMMIT_BATCH: ${COMMIT_BATCH:-100}
+    depends_on:
+      jaeger:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Serves the analyst API and consumes payments.events into its own read model
+  # (own consumer group) for the account context on a case.
+  backoffice:
+    build:
+      context: .
+      args:
+        SERVICE: backoffice
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      KAFKA_BROKERS: redpanda:29092
+      DATABASE_URL: postgres://casefile_app:casefile_app@postgres:5432/casefile
+      HTTP_ADDR: ":8081"
+      COMMIT_BATCH: ${COMMIT_BATCH:-100}
+    ports:
+      - "8081:8081"
+    depends_on:
+      jaeger:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # The triage agent: consumes cases.events and writes a recommendation for each
+  # new case through the backoffice API, with the DEVELOPMENT ONLY agent token
+  # (devusers.TriageAgent). The model is the deterministic stub unless
+  # TRIAGE_MODEL=claude, which calls the live Anthropic API with ANTHROPIC_API_KEY
+  # (see README.md).
+  triage-agent:
+    build:
+      context: .
+      args:
+        SERVICE: triage-agent
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      KAFKA_BROKERS: redpanda:29092
+      BACKOFFICE_URL: http://backoffice:8081
+      AGENT_TOKEN: dev-token-triage-agent
+      # stub, or a deliberate fault for demos: stub-invalid, stub-unknown-evidence,
+      # stub-loop, stub-hang (see docs/design/triage.md, "Agent guardrails").
+      TRIAGE_MODEL: ${TRIAGE_MODEL:-stub}
+      # Only used with TRIAGE_MODEL=claude, and only by this service: no other
+      # service gets the key. Take it from your shell or a gitignored .env (see
+      # README.md); it is never committed. CLAUDE_MODEL defaults to claude-opus-5-5,
+      # CLAUDE_EFFORT to medium, CLAUDE_FALLBACKS=off disables the server-side fallback.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      CLAUDE_EFFORT: ${CLAUDE_EFFORT:-}
+      CLAUDE_FALLBACKS: ${CLAUDE_FALLBACKS:-}
+      CASE_TIMEOUT: ${CASE_TIMEOUT:-60s}
+      MAX_TOOL_CALLS: ${MAX_TOOL_CALLS:-8}
+      MAX_CASE_TOKENS: ${MAX_CASE_TOKENS:-60000}
+      HTTP_ADDR: ":8084"
+    ports:
+      - "8084:8084"
+    depends_on:
+      jaeger:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      backoffice:
+        condition: service_started
+
+  # Publishes the transactional outbox (case-created events) to cases.events.
+  outbox-relay:
+    # Run exits if its Postgres session is lost; restart to retake the lock.
+    restart: unless-stopped
+    build:
+      context: .
+      args:
+        SERVICE: outbox-relay
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      KAFKA_BROKERS: redpanda:29092
+      DATABASE_URL: postgres://casefile_app:casefile_app@postgres:5432/casefile
+      HTTP_ADDR: ":8083"
+    ports:
+      - "8083:8083"
+    depends_on:
+      jaeger:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # Metrics store (http://localhost:9091; 9090 is ingest's gRPC port). Scrapes
+  # every service's /metrics every 5s; see deploy/prometheus/prometheus.yml.
+  # Data is kept in the container and lost on `make down`.
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=6h
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9091:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9090/-/ready || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Dashboards as code (http://localhost:3000, anonymous viewer, no login).
+  # The datasource and dashboards are provisioned from deploy/grafana; edits in
+  # the UI are not saved, change the JSON files instead. DEVELOPMENT ONLY: the
+  # admin password is the default and anonymous access is on.
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/casefile-overview.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30

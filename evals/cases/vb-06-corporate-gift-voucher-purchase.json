@@ -1,0 +1,50 @@
+{
+ "id": "vb-06-corporate-gift-voucher-purchase",
+ "label": "clear_false_positive",
+ "expected": [
+  "legitimate"
+ ],
+ "summary": "A corporate account with a two-year history on one device buys 42 gift vouchers of 25.00; a comment records that its procurement team announced the purchase.",
+ "rule": "velocity_burst",
+ "score": 62,
+ "account_id": "acct-180337",
+ "created_at": "2026-12-02T14:12:39Z",
+ "payments": [
+  {
+   "amounts": [
+    185000,
+    220000,
+    95000,
+    310000
+   ],
+   "devices": [
+    "dev-c4b712"
+   ],
+   "every": "336h",
+   "ends": "-400h",
+   "currency": "USD"
+  },
+  {
+   "count": 42,
+   "amount_minor": 2500,
+   "devices": [
+    "dev-c4b712"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-c4b712",
+   "first_seen": "-15000h"
+  }
+ ],
+ "comments": [
+  {
+   "actor": "analyst-2",
+   "at": "3m",
+   "text": "The account holder's procurement team emailed ahead: they are buying employee gift vouchers today."
+  }
+ ]
+}

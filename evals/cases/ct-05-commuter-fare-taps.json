@@ -1,0 +1,52 @@
+{
+ "id": "ct-05-commuter-fare-taps",
+ "label": "clear_false_positive",
+ "expected": [
+  "legitimate"
+ ],
+ "live": true,
+ "summary": "Six 2.75 transit fares in nine minutes from one device, from a device that has paid a regular 2.75 every 12 hours for the past week (the history holds no earlier burst, so this case is weaker than its label); the rule's closed cases are all legitimate.",
+ "rule": "card_testing",
+ "score": 65,
+ "account_id": "acct-140228",
+ "created_at": "2026-11-25T08:31:50Z",
+ "payments": [
+  {
+   "count": 14,
+   "amount_minor": 275,
+   "devices": [
+    "dev-9e44d0"
+   ],
+   "every": "12h",
+   "ends": "-24h",
+   "currency": "USD"
+  },
+  {
+   "count": 6,
+   "amount_minor": 275,
+   "devices": [
+    "dev-9e44d0"
+   ],
+   "every": "95s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-9e44d0",
+   "first_seen": "-14000h"
+  }
+ ],
+ "similar": [
+  {
+   "count": 2,
+   "resolution": "legitimate",
+   "same_account": true,
+   "age": "-72h"
+  },
+  {
+   "count": 5,
+   "resolution": "legitimate"
+  }
+ ]
+}

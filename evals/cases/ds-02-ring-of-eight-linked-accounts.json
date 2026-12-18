@@ -1,0 +1,102 @@
+{
+ "id": "ds-02-ring-of-eight-linked-accounts",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "summary": "Five devices in half an hour, large payments, and eight other accounts on the same devices; the rule's closed cases are almost all fraud.",
+ "rule": "device_sharing",
+ "score": 70,
+ "account_id": "acct-733002",
+ "created_at": "2026-11-17T22:48:12Z",
+ "payments": [
+  {
+   "amounts": [
+    80000,
+    95000,
+    120000,
+    60000,
+    110000,
+    75000,
+    99000
+   ],
+   "devices": [
+    "dev-1a01",
+    "dev-1a02",
+    "dev-1a03",
+    "dev-1a04",
+    "dev-1a05"
+   ],
+   "every": "6m",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-733010",
+   "shared_devices": [
+    "dev-1a01",
+    "dev-1a02"
+   ]
+  },
+  {
+   "account_id": "acct-733011",
+   "shared_devices": [
+    "dev-1a02",
+    "dev-1a03"
+   ]
+  },
+  {
+   "account_id": "acct-733012",
+   "shared_devices": [
+    "dev-1a03",
+    "dev-1a04"
+   ]
+  },
+  {
+   "account_id": "acct-733013",
+   "shared_devices": [
+    "dev-1a01",
+    "dev-1a02"
+   ]
+  },
+  {
+   "account_id": "acct-733014",
+   "shared_devices": [
+    "dev-1a02",
+    "dev-1a03"
+   ]
+  },
+  {
+   "account_id": "acct-733015",
+   "shared_devices": [
+    "dev-1a03",
+    "dev-1a04"
+   ]
+  },
+  {
+   "account_id": "acct-733016",
+   "shared_devices": [
+    "dev-1a01",
+    "dev-1a02"
+   ]
+  },
+  {
+   "account_id": "acct-733017",
+   "shared_devices": [
+    "dev-1a02",
+    "dev-1a03"
+   ]
+  }
+ ],
+ "similar": [
+  {
+   "count": 7,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1,
+   "resolution": "legitimate"
+  }
+ ]
+}

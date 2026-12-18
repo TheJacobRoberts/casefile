@@ -1,0 +1,25 @@
+# Applied on the AWS instance on top of compose.yaml:
+#   docker compose -f compose.yaml -f deploy/aws/compose.aws.yaml up ...
+# Nothing here changes the services; it only fits the stack onto one 8 GiB host
+# and keeps the triage agent on the stub model.
+services:
+  redpanda:
+    # compose.yaml's command with --memory added. A sequence is replaced, not
+    # merged, so it is repeated in full. Without --memory, dev-container mode
+    # sizes Redpanda from the host's free memory and takes most of it.
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --kafka-addr=internal://0.0.0.0:29092,external://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:29092,external://localhost:9092
+
+  triage-agent:
+    # The Anthropic key never goes to AWS: the stub model, whatever the shell
+    # (there is no shell environment on the instance anyway).
+    environment:
+      TRIAGE_MODEL: stub
+      ANTHROPIC_API_KEY: ""

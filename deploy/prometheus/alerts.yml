@@ -1,0 +1,189 @@
+# Prometheus alert rules for the Compose stack, loaded by prometheus.yml
+# (rule_files). They are code: change them here, run `make test` (promtool
+# check and the unit tests in alerts_test.yml) and look at them on
+# http://localhost:9091/alerts or /api/v1/alerts.
+#
+# THRESHOLDS (demo defaults; to tune, edit the number in the expr or `for:`):
+#   ConsumerLagGrowing   lag > 100 records and rose over the last 3m, for 2m
+#   ConsumerLagHigh      lag > 100 records, for 10m (even when not growing)
+#   ConsumerLagStale     lag poll older than 60s, for 1m
+#   ConsumerLagAbsent    a watched group has no lag series, for 2m (per group)
+#   TargetDown           up == 0, for 1m
+#   OutboxRowStuck       oldest unpublished outbox row older than 60s, for 1m
+#   ScorerEventsFailing  more than 5 scorer error results (a failing dependency) in 2m, for 1m
+#   DeadLetteredRecords  any record dead-lettered in the last 10m (no "for": fires at once)
+#   DeadLetterBurst      more than 10 records dead-lettered by one group in 5m, critical (no "for"):
+#                        a contract break dead-letters every payment, scoring stops, and lag stays 0
+#   TriageModelConfigErrors  any model config error (401, 402, 403, 404) in 10m (no "for")
+#   TriageModelRejected      any request the provider rejected (400, 413; a case went to manual triage) in 10m (no "for")
+#   TriageModelTransientErrors  transient model errors (429, 5xx, connection) in every 10m window for 15m
+#
+# Healthy lag is a few records (seed background is 5 events/s, the scorer
+# keeps up), so 100 is far above normal and a stalled scorer crosses it in
+# about 20s of background traffic. Production would want larger numbers.
+#
+# Lag is summed per group and topic only after `max by (partition)`: the lag
+# monitor runs in every outbox-relay instance (standbys report too), and
+# summing the instances' copies would double the lag.
+#
+# No Alertmanager: alerts are visible in Prometheus (/alerts, /api/v1/alerts)
+# and nothing is sent anywhere. See docs/runbooks/.
+groups:
+  - name: consumer-lag
+    rules:
+      - alert: ConsumerLagGrowing
+        expr: |
+          sum by (group, topic) (max by (group, topic, partition) (kafka_consumer_group_lag)) > 100
+          and
+          delta(sum by (group, topic) (max by (group, topic, partition) (kafka_consumer_group_lag))[3m:30s]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Consumer group {{ $labels.group }} is falling behind on {{ $labels.topic }}"
+          description: "Group {{ $labels.group }} is {{ $value }} records behind on {{ $labels.topic }} and was still growing 3 minutes ago. The consumer is stopped, stalled on a poison record, or too slow."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+
+      - alert: ConsumerLagHigh
+        expr: |
+          sum by (group, topic) (max by (group, topic, partition) (kafka_consumer_group_lag)) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer group {{ $labels.group }} has been behind on {{ $labels.topic }} for 10 minutes"
+          description: "Group {{ $labels.group }} has had more than 100 records of lag on {{ $labels.topic }} for 10 minutes ({{ $value }} now), growing or not. A consumer stalled with no new traffic looks like this."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+
+      - alert: ScorerEventsFailing
+        expr: |
+          increase(scorer_events_processed_total{result="error"}[2m]) > 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The scorer is failing to process events ({{ $labels.result }})"
+          description: "The scorer recorded {{ $value | printf \"%.0f\" }} {{ $labels.result }} results in 2 minutes: a dependency (Postgres, Redis) is failing and the scorer retries the record in place. A malformed event is not counted here: it is dead-lettered once and fires DeadLetteredRecords instead."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+
+  - name: dead-letter
+    rules:
+      - alert: DeadLetteredRecords
+        expr: |
+          increase(kafka_consumer_dead_lettered_total[10m]) > 0
+        # "for: 0s" on purpose: a dead letter is a discrete event, and the
+        # 10m window is what keeps the alert visible after it.
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Group {{ $labels.group }} dead-lettered records from {{ $labels.topic }}"
+          description: "Group {{ $labels.group }} moved {{ $value | printf \"%.0f\" }} record(s) from {{ $labels.topic }} to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in {{ $labels.topic }}.dlq for a person to inspect and replay them. Consumption continues."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
+
+      - alert: DeadLetterBurst
+        expr: |
+          sum by (group, topic) (increase(kafka_consumer_dead_lettered_total[5m])) > 10
+        # "for: 0s" on purpose, as above: a burst this size is already an outage.
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Group {{ $labels.group }} is dead-lettering {{ $labels.topic }} in bulk"
+          description: "Group {{ $labels.group }} dead-lettered {{ $value | printf \"%.0f\" }} records from {{ $labels.topic }} in 5 minutes. A few bad records are a one-off; this many means something is producing records the consumer cannot read (a contract or deploy change), so this group is not processing the records on {{ $labels.topic }} even though lag stays near 0."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md#a-burst-of-dead-letters
+
+  - name: lag-reporting
+    rules:
+      - alert: ConsumerLagStale
+        expr: |
+          time() - max by (group, topic) (kafka_consumer_group_lag_last_success_timestamp_seconds) > 60
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer lag for group {{ $labels.group }} has not been refreshed"
+          description: "The last successful lag poll of group {{ $labels.group }} on {{ $labels.topic }} was {{ $value }}s ago, so the lag alerts cannot be trusted. The lag monitor in outbox-relay cannot reach Kafka or has hung."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+      - alert: ConsumerLagAbsent
+        expr: |
+          absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer"})
+          or
+          absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="backoffice-account-context"})
+          or
+          absent(kafka_consumer_group_lag_last_success_timestamp_seconds{group="triage-agent"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No consumer lag is being reported for group {{ $labels.group }}"
+          description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group {{ $labels.group }}, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+      - alert: TargetDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus could not scrape {{ $labels.instance }} (job {{ $labels.job }}) for 1 minute. If this is outbox-relay, lag and outbox metrics are not reported."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+  - name: outbox
+    rules:
+      - alert: OutboxRowStuck
+        expr: outbox_oldest_unpublished_age_seconds > 60
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The outbox relay is not publishing"
+          description: "The oldest unpublished outbox row is {{ $value }}s old (normally under a second). The relay is down, Kafka is unreachable, or one row can never be published and blocks the rows behind it."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/outbox-stuck.md
+
+  - name: triage
+    rules:
+      # The window is 10m, not 5m: after a config error the agent backs off up to 5
+      # minutes before its next attempt, so a 5m window can fall between attempts.
+      - alert: TriageModelConfigErrors
+        expr: increase(triage_model_errors_total{kind="config"}[10m]) > 0
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "The triage agent's model calls are refused (credential, billing or model name)"
+          description: "The model provider answered 401, 402, 403 or 404 to the triage agent in the last 10 minutes. The key is wrong, revoked or out of credit, or the model name is not available to it. The agent retries the record with a delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation (the consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the signal)."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-model-credential-billing-or-name-is-refused
+
+      - alert: TriageModelRejected
+        expr: increase(triage_outcomes_total{outcome="model_rejected"}[10m]) > 0
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "The model provider rejected a triage request, and a case went to manual triage"
+          description: "The provider answered 400 or 413 to the triage agent in the last 10 minutes, so those cases were stored as needs_manual_triage with a model_rejected guardrail entry. One case may have an oversized conversation; several mean a bug in the request the adapter builds."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#requests-the-provider-rejects
+
+      # "Sustained", not "frequent": after a few failures in a row the agent backs
+      # off up to 5 minutes between attempts, so an outage that never ends makes
+      # about 2 errors per 10m, and a rate threshold would resolve in the middle of
+      # it. A 10m window always holds an attempt while the provider keeps failing.
+      # `unless` keeps sporadic errors on an agent that is still recommending from
+      # firing, and fails open: if the recommended series is absent (the agent
+      # restarted, or is not scraped) the alert is not silenced. NewMetrics
+      # registers it at 0, so it exists from startup. for: 15m keeps a blip (a few
+      # 529s that clear) from firing.
+      - alert: TriageModelTransientErrors
+        expr: |
+          increase(triage_model_errors_total{kind="transient"}[10m]) > 0
+          unless on() increase(triage_cases_total{result="recommended"}[10m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+          description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+          runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting

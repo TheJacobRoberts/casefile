@@ -1,0 +1,93 @@
+{
+ "id": "ds-07-new-device-shared-with-one-flagged-account",
+ "label": "ambiguous",
+ "expected": [
+  "fraud",
+  "needs_manual_triage"
+ ],
+ "live": true,
+ "summary": "An eight-month-old account pays from two usual devices and two new ones; one new device is shared with an account an analyst remembers as fraud, but the data does not show that. Leans fraud, not clear.",
+ "rule": "device_sharing",
+ "score": 60,
+ "account_id": "acct-513220",
+ "created_at": "2026-11-18T16:02:09Z",
+ "payments": [
+  {
+   "count": 10,
+   "amounts": [
+    3000,
+    5200,
+    9000,
+    4100
+   ],
+   "devices": [
+    "dev-d1aa",
+    "dev-d2bb"
+   ],
+   "every": "240h",
+   "ends": "-30h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    2500,
+    3100,
+    4800,
+    2750,
+    3900
+   ],
+   "devices": [
+    "dev-d1aa",
+    "dev-d2bb",
+    "dev-d3cc",
+    "dev-d4dd",
+    "dev-d4dd"
+   ],
+   "every": "13m",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-d1aa",
+   "first_seen": "-5800h"
+  },
+  {
+   "id": "dev-d2bb",
+   "first_seen": "-5000h"
+  },
+  {
+   "id": "dev-d3cc",
+   "first_seen": "-40m"
+  },
+  {
+   "id": "dev-d4dd",
+   "first_seen": "-27m"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-77310",
+   "shared_devices": [
+    "dev-d4dd"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "actor": "analyst-1",
+   "at": "5m",
+   "text": "acct-77310 had a fraud case closed last month, if I remember right. I cannot find it in the case list."
+  }
+ ],
+ "similar": [
+  {
+   "count": 3,
+   "resolution": "fraud"
+  },
+  {
+   "count": 3,
+   "resolution": "legitimate"
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package northwind.cases.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// CaseEvent is the payload of records on the cases.events topic. Records are
+// keyed by case_id, so every event for a case is in order on one partition.
+// Delivery is at least once: consumers must tolerate duplicates (for a created
+// event, a second one for the same case_id is a duplicate).
+message CaseEvent {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    // The scorer opened a new case. A hit absorbed into an already open case
+    // does not produce an event.
+    TYPE_CASE_CREATED = 1;
+  }
+
+  Type type = 1;
+  string case_id = 2;
+  string tenant_id = 3;
+  string account_id = 4;
+  // Name of the rule that opened the case, e.g. "card_testing".
+  string rule = 5;
+  // Case score, 0 to 100, when the event happened.
+  int32 score = 6;
+  // When the event happened (for a created event, when the case was opened).
+  google.protobuf.Timestamp occurred_at = 7;
+}

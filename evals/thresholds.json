@@ -1,0 +1,41 @@
+{
+ "stub": {
+  "min_accuracy": 0.7,
+  "min_accuracy_by_label": {
+   "clear_fraud": 1.0,
+   "clear_false_positive": 0.75,
+   "ambiguous": 0.25
+  },
+  "min_schema_valid_first_try": 1,
+  "min_schema_valid_after_retry": 1,
+  "max_invented_evidence_rate": 0,
+  "max_tool_calls_per_case": 4,
+  "max_cost_per_case_usd": 0
+ },
+ "recorded": {
+  "min_accuracy": 0.73,
+  "min_accuracy_by_label": {
+   "clear_fraud": 1.0,
+   "clear_false_positive": 0.4,
+   "ambiguous": 0.8
+  },
+  "min_schema_valid_first_try": 1,
+  "min_schema_valid_after_retry": 1,
+  "max_invented_evidence_rate": 0,
+  "max_tool_calls_per_case": 4,
+  "max_cost_per_case_usd": 0.042
+ },
+ "claude": {
+  "min_accuracy": 0.7,
+  "min_accuracy_by_label": {
+   "clear_fraud": 0.8,
+   "clear_false_positive": 0.6,
+   "ambiguous": 0.4
+  },
+  "min_schema_valid_first_try": 0.85,
+  "min_schema_valid_after_retry": 0.93,
+  "max_invented_evidence_rate": 0.05,
+  "max_tool_calls_per_case": 6,
+  "max_cost_per_case_usd": 0.1
+ }
+}

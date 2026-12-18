@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "ds-07-new-device-shared-with-one-flagged-account",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:24:00Z",
+ "turns": [
+  {
+   "request_sha256": "c5c3109fbf50b0ecc7f8e5b352bea5b48d8727088662af97055fc20d7d81baba",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_015qqHgLfdu3cP1dTSFRxVoN",
+      "name": "get_case",
+      "input": {
+       "case_id": "11e65419-2d47-5f53-a9fd-9c3015890440"
+      }
+     },
+     {
+      "id": "toolu_01UH8EgkLt2kv1NiQnHo7xCC",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "11e65419-2d47-5f53-a9fd-9c3015890440"
+      }
+     },
+     {
+      "id": "toolu_01N9NQTGCE3ATGHUHoTG4qgM",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "11e65419-2d47-5f53-a9fd-9c3015890440"
+      }
+     },
+     {
+      "id": "toolu_015PhZJ9Eb75GBFmW8nZu3o7",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "11e65419-2d47-5f53-a9fd-9c3015890440"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 288,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 129
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "1c73dffb0ad3a90331d12bf848a792e699cd3504a1ea6c3f971b03f47fbd3cc6",
+   "response": {
+    "text": "{\"verdict\": \"needs_manual_triage\", \"confidence\": 0.6, \"reasoning\": \"Today the account made 5 payments about 13 minutes apart from 4 different devices. Two of those devices, dev-d3cc and dev-d4dd, were first seen within the last hour, which is unlike the account's steady history of roughly one payment every 10 days from dev-d1aa and dev-d2bb. dev-d4dd, which made the flagged payment, is also used by acct-77310. An analyst comment says acct-77310 had a fraud case closed last month, but the analyst could not find that case and no tool returned it, so treat that link as unconfirmed. The payment amounts ($25-$48) are within the account's normal range, and past cases from this rule split evenly (3 fraud, 3 legitimate). The device rotation suggests possible account takeover, but the evidence is not strong enough to call it. The analyst should check acct-77310's history and contact the customer about the new devices.\", \"evidence_ids\": [\"timeline:2\", \"timeline:3\", \"dev-d3cc\", \"dev-d4dd\", \"acct-77310\", \"73812ce4-39d9-5a51-911b-e668d4e9db68\", \"163c017d-de24-5a45-9bf0-3ea64a9e6a00\", \"02d43526-af65-5de2-bf25-4759884e1dce\", \"ff5c5def-c120-5c9b-bff3-89575b8f9271\", \"28d039d9-7ae1-50df-a3c1-1b3ec35574d8\", \"e28da685-9b66-572e-a7c7-571d5281c156\", \"361e0733-c8b2-5813-89e7-f031e7fdaecc\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 749,
+     "cache_read_tokens": 1530,
+     "cache_write_tokens": 4409
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

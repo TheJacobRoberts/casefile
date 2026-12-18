@@ -1,0 +1,39 @@
+{
+ "id": "vb-09-new-account-large-burst-one-linked-account",
+ "label": "ambiguous",
+ "expected": [
+  "fraud",
+  "needs_manual_triage"
+ ],
+ "summary": "A new account sends 41 payments of 55.00 in 41 seconds from two devices, one of them shared with another account; the only closed case to compare is legitimate. Leans fraud, not clear.",
+ "rule": "velocity_burst",
+ "score": 61,
+ "account_id": "acct-568903",
+ "created_at": "2026-12-04T19:20:33Z",
+ "payments": [
+  {
+   "count": 41,
+   "amount_minor": 5500,
+   "devices": [
+    "dev-9a01",
+    "dev-9a02"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-568911",
+   "shared_devices": [
+    "dev-9a02"
+   ]
+  }
+ ],
+ "similar": [
+  {
+   "count": 1,
+   "resolution": "legitimate"
+  }
+ ]
+}

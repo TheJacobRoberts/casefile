@@ -1,0 +1,57 @@
+{
+ "id": "vb-08-quiet-account-sudden-burst",
+ "label": "ambiguous",
+ "expected": [
+  "legitimate",
+  "needs_manual_triage"
+ ],
+ "live": true,
+ "summary": "An account with six monthly payments on one device sends 46 payments of 15.00 in 46 seconds from that device. The rule's closed cases split 2 and 2. A same-device burst leans legitimate, but nothing confirms it.",
+ "rule": "velocity_burst",
+ "score": 66,
+ "account_id": "acct-535102",
+ "created_at": "2026-11-23T12:00:10Z",
+ "payments": [
+  {
+   "amounts": [
+    2500,
+    1800,
+    3200,
+    2100,
+    2750,
+    1900
+   ],
+   "devices": [
+    "dev-3c91aa"
+   ],
+   "every": "720h",
+   "ends": "-400h",
+   "currency": "USD"
+  },
+  {
+   "count": 46,
+   "amount_minor": 1500,
+   "devices": [
+    "dev-3c91aa"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-3c91aa",
+   "first_seen": "-4800h"
+  }
+ ],
+ "similar": [
+  {
+   "count": 2,
+   "resolution": "fraud"
+  },
+  {
+   "count": 2,
+   "resolution": "legitimate"
+  }
+ ]
+}

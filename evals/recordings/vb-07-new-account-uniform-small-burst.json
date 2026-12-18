@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "vb-07-new-account-uniform-small-burst",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:24:55Z",
+ "turns": [
+  {
+   "request_sha256": "a8cab823a0ee9e94c73776cb4b36ef3f8c6b1bc74bcbc562d432fda1434a9483",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_0199QD4sgC4uer93URdTkhfc",
+      "name": "get_case",
+      "input": {
+       "case_id": "f094f617-9f19-58df-a301-6c4d56c0b338"
+      }
+     },
+     {
+      "id": "toolu_01RaDV2i3NSQPzkv3pT917PL",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "f094f617-9f19-58df-a301-6c4d56c0b338"
+      }
+     },
+     {
+      "id": "toolu_01ShpAGwneg8A7z8AABeozGM",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "f094f617-9f19-58df-a301-6c4d56c0b338"
+      }
+     },
+     {
+      "id": "toolu_01VVinRXbpsx48i5yZiUYNQF",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "f094f617-9f19-58df-a301-6c4d56c0b338"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 288,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 130
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "1a9ec1cf1d4042a5ab936870f214fb81476133847ce96e75c7efda98891624cd",
+   "response": {
+    "text": "{\"verdict\": \"fraud\", \"confidence\": 0.75, \"reasoning\": \"The 20 most recent payments on acct-524791 are all identical $2.00 USD charges, made exactly one second apart between 09:44:39 and 09:44:58. That steady, machine-like rhythm of small payments looks like automated card testing, not a person paying. All of them came from device dev-e02a1b, which was first seen at 09:44:19, only about 40 seconds before the burst ended, so the device has no history. No other accounts share the device, and no earlier velocity_burst cases exist to compare against, so I can't tell whether it's part of a ring. The account is still active and the case has no comments or customer explanation.\", \"evidence_ids\": [\"f094f617-9f19-58df-a301-6c4d56c0b338\", \"timeline:2\", \"acct-524791\", \"dev-e02a1b\", \"f569e71a-0557-54db-8b03-324ef2654ba2\", \"ca56386c-806b-5157-8e61-0d0976d8c0b5\", \"8ea6ad1c-e7f5-5548-bff5-228d0d0a2c61\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 455,
+     "cache_read_tokens": 1531,
+     "cache_write_tokens": 3918
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

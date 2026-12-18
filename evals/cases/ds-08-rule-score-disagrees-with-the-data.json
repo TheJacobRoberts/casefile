@@ -1,0 +1,29 @@
+{
+ "id": "ds-08-rule-score-disagrees-with-the-data",
+ "label": "ambiguous",
+ "expected": [
+  "needs_manual_triage"
+ ],
+ "live": true,
+ "summary": "The case says device_sharing at score 70, which means five devices, but the account context shows two devices and three payments and the account row is not yet known. The evidence does not support the rule: a person should look.",
+ "rule": "device_sharing",
+ "score": 70,
+ "account_id": "acct-557648",
+ "account_status": "unknown",
+ "created_at": "2026-12-03T09:00:00Z",
+ "payments": [
+  {
+   "amounts": [
+    3500,
+    4100,
+    2900
+   ],
+   "devices": [
+    "dev-f0f1",
+    "dev-f0f2"
+   ],
+   "every": "20m",
+   "currency": "USD"
+  }
+ ]
+}

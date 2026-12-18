@@ -1,0 +1,63 @@
+{
+ "id": "vb-05-monthly-bill-run",
+ "label": "clear_false_positive",
+ "expected": [
+  "legitimate"
+ ],
+ "summary": "A bill-pay account settles 41 customers' bills on the first of the month, as it did last month, from its usual device.",
+ "rule": "velocity_burst",
+ "score": 61,
+ "account_id": "acct-330219",
+ "created_at": "2026-12-01T07:00:33Z",
+ "payments": [
+  {
+   "count": 9,
+   "amounts": [
+    4210,
+    8800,
+    12050,
+    6340,
+    15900,
+    3099
+   ],
+   "devices": [
+    "dev-a77c19"
+   ],
+   "every": "1s",
+   "ends": "-744h",
+   "currency": "USD"
+  },
+  {
+   "count": 41,
+   "amounts": [
+    4210,
+    8800,
+    12050,
+    6340,
+    15900,
+    3099,
+    7420,
+    9910
+   ],
+   "devices": [
+    "dev-a77c19"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-a77c19",
+   "first_seen": "-12000h"
+  }
+ ],
+ "similar": [
+  {
+   "count": 5,
+   "resolution": "legitimate",
+   "same_account": true,
+   "age": "-744h"
+  }
+ ]
+}

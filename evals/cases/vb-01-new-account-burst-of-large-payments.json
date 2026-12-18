@@ -1,0 +1,59 @@
+{
+ "id": "vb-01-new-account-burst-of-large-payments",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "live": true,
+ "summary": "An account with three small payments a week ago makes 58 payments of 49.99 in 58 seconds from two devices, one shared with another account; the rule's closed cases are mostly fraud.",
+ "rule": "velocity_burst",
+ "score": 78,
+ "account_id": "acct-926310",
+ "created_at": "2026-11-18T01:30:44Z",
+ "payments": [
+  {
+   "amounts": [
+    1500,
+    2200,
+    1800
+   ],
+   "devices": [
+    "dev-52b7e8"
+   ],
+   "every": "26h",
+   "ends": "-50h",
+   "currency": "USD"
+  },
+  {
+   "count": 58,
+   "amount_minor": 4999,
+   "devices": [
+    "dev-52b7e8",
+    "dev-52b7e9"
+   ],
+   "every": "1s",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-926377",
+   "shared_devices": [
+    "dev-52b7e9"
+   ]
+  }
+ ],
+ "similar": [
+  {
+   "count": 5,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1,
+   "resolution": "legitimate"
+  },
+  {
+   "count": 1
+  }
+ ]
+}

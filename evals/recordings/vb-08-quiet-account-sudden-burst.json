@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "vb-08-quiet-account-sudden-burst",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:25:23Z",
+ "turns": [
+  {
+   "request_sha256": "01f74d9f184d52261003ba26828da574d25b71a86bdb65f0edab8aaf697b5f86",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_0155h2c53uHoJN8aRnKB3sCX",
+      "name": "get_case",
+      "input": {
+       "case_id": "027aff57-bee5-5a47-9a8f-aa54e8283aa4"
+      }
+     },
+     {
+      "id": "toolu_01HkAuQtfEkwkgZJ47iwJnrc",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "027aff57-bee5-5a47-9a8f-aa54e8283aa4"
+      }
+     },
+     {
+      "id": "toolu_017X2wvbJWYjnby3vuxpBPpd",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "027aff57-bee5-5a47-9a8f-aa54e8283aa4"
+      }
+     },
+     {
+      "id": "toolu_01MT9Y79z7R5w4U4zMA4Hdqk",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "027aff57-bee5-5a47-9a8f-aa54e8283aa4"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 300,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 133
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "1ff6c4d99fc6ccb76f0635a99985618225f016a6259634f5071e947325c5f2f9",
+   "response": {
+    "text": "{\"verdict\": \"needs_manual_triage\", \"confidence\": 0.55, \"reasoning\": \"The account made at least 20 identical USD 15.00 payments, one per second, from 11:59:51 to 12:00:10. That is the burst that tripped velocity_burst at a score of 66. Such a regular, machine-like pattern could be automated abuse, but it could also be a client retry loop or duplicate submissions. Several things point away from fraud: every payment came from one device, dev-3c91aa, which the account has used since May 2026, no other accounts share that device, and the account is active. Past velocity_burst cases with similar scores split evenly, two closed as fraud and two as legitimate, so they don't settle it. The analyst should check whether these payments settled or were duplicates and contact the merchant or customer before deciding.\", \"evidence_ids\": [\"027aff57-bee5-5a47-9a8f-aa54e8283aa4\", \"timeline:2\", \"acct-535102\", \"63e129ff-f3aa-5826-90e1-3d5b6027ce6c\", \"b5ab4c3f-8892-5c4a-ae1e-062f083d427f\", \"dev-3c91aa\", \"a66243aa-182c-5827-9016-1124aa8cde9c\", \"3aedbe78-02d3-591c-8535-ca525c1a73de\", \"67c7e93c-0682-5370-ab06-8c1141b7aa26\", \"78c3bd9b-4303-5697-8c7a-045eb24f4a2b\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 601,
+     "cache_read_tokens": 1534,
+     "cache_write_tokens": 4562
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

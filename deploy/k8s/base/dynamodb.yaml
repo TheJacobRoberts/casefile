@@ -1,0 +1,62 @@
+# DynamoDB Local for ingest's idempotency table (in memory, as in Compose).
+apiVersion: v1
+kind: Service
+metadata:
+  name: dynamodb
+  namespace: casefile
+spec:
+  selector:
+    app.kubernetes.io/name: dynamodb
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dynamodb
+  namespace: casefile
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dynamodb
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dynamodb
+        app.kubernetes.io/part-of: casefile
+    spec:
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: dynamodb
+          image: amazon/dynamodb-local:3.3.2
+          imagePullPolicy: IfNotPresent
+          args: [-jar, DynamoDBLocal.jar, -inMemory, -sharedDb]
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          # DynamoDB Local has no health endpoint; an unauthenticated request
+          # answers (with an error), so a TCP check is the honest probe.
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 3
+            timeoutSeconds: 3

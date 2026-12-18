@@ -1,0 +1,70 @@
+{
+ "id": "ct-08-small-payments-on-three-devices",
+ "label": "ambiguous",
+ "expected": [
+  "fraud",
+  "needs_manual_triage"
+ ],
+ "summary": "A two-year-old account pays six amounts under 5.00 in eight minutes from three devices, one shared with one other account. The rule's closed cases split 2 and 2. Leans fraud, not clear.",
+ "rule": "card_testing",
+ "score": 65,
+ "account_id": "acct-546377",
+ "created_at": "2026-11-30T05:31:19Z",
+ "payments": [
+  {
+   "count": 12,
+   "amounts": [
+    2200,
+    1900,
+    3500
+   ],
+   "devices": [
+    "dev-aa11"
+   ],
+   "every": "96h",
+   "ends": "-120h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    299,
+    299,
+    450,
+    299,
+    399,
+    499
+   ],
+   "devices": [
+    "dev-aa11",
+    "dev-bb22",
+    "dev-cc33"
+   ],
+   "every": "85s",
+   "currency": "USD"
+  }
+ ],
+ "devices": [
+  {
+   "id": "dev-aa11",
+   "first_seen": "-17000h"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-546390",
+   "shared_devices": [
+    "dev-bb22"
+   ]
+  }
+ ],
+ "similar": [
+  {
+   "count": 2,
+   "resolution": "fraud"
+  },
+  {
+   "count": 2,
+   "resolution": "legitimate"
+  }
+ ]
+}

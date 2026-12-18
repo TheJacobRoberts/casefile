@@ -1,0 +1,23 @@
+*.local.md
+.claude
+web/node_modules
+web/dist
+deploy/k8s/overlays/.stamp.*
+.cache/
+load/results
+.env
+.env.*
+evals/results
+evals/live-recordings
+
+# Terraform (deploy/terraform): local state, variables and the source bundle.
+# .terraform.lock.hcl is committed; terraform.tfvars.example is the template.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+!terraform.tfvars.example
+deploy/terraform/build/
+screenshots/

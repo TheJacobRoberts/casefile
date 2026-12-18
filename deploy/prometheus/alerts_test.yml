@@ -1,0 +1,572 @@
+# Unit tests for alerts.yml, run by deploy/alerts_test.go with
+#   promtool test rules alerts_test.yml
+# Each test feeds input series and states which alerts are firing when.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # A stopped scorer while traffic continues: lag climbs, the alert fires, and
+  # it resolves once the scorer catches up. Two relay instances report the same
+  # lag (the standby also monitors); it must not be counted twice.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag{group="scorer",topic="payments.events",partition="0",instance="relay-a"}'
+        values: '0+10x20 200x80 0x40'
+      - series: 'kafka_consumer_group_lag{group="scorer",topic="payments.events",partition="0",instance="relay-b"}'
+        values: '0+10x20 200x80 0x40'
+      - series: 'kafka_consumer_group_lag{group="backoffice-account-context",topic="payments.events",partition="0",instance="relay-a"}'
+        values: '0x100'
+    alert_rule_test:
+      # Over 100 records since 2m30s but not yet for 2m.
+      - eval_time: 3m
+        alertname: ConsumerLagGrowing
+        exp_alerts: []
+      # Over 100 and still climbing three minutes earlier: firing.
+      - eval_time: 6m
+        alertname: ConsumerLagGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Consumer group scorer is falling behind on payments.events"
+              description: "Group scorer is 200 records behind on payments.events and was still growing 3 minutes ago. The consumer is stopped, stalled on a poison record, or too slow."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+      # Flat at 200 since 5m: no longer growing, so that alert has resolved.
+      - eval_time: 10m
+        alertname: ConsumerLagGrowing
+        exp_alerts: []
+      # Still 200 (not growing) for 10 minutes: the plain high-lag alert.
+      - eval_time: 16m
+        alertname: ConsumerLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Consumer group scorer has been behind on payments.events for 10 minutes"
+              description: "Group scorer has had more than 100 records of lag on payments.events for 10 minutes (200 now), growing or not. A consumer stalled with no new traffic looks like this."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+      # Caught up: resolved.
+      - eval_time: 30m
+        alertname: ConsumerLagHigh
+        exp_alerts: []
+
+  # Lag keeps growing: fires after the 2m "for", labelled per group, with the
+  # lag counted once although two relay instances report it.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag{group="scorer",topic="payments.events",partition="0",instance="relay-a"}'
+        values: '0+20x60 0x60'
+      - series: 'kafka_consumer_group_lag{group="scorer",topic="payments.events",partition="0",instance="relay-b"}'
+        values: '0+20x60 0x60'
+      - series: 'kafka_consumer_group_lag{group="backoffice-account-context",topic="payments.events",partition="0",instance="relay-a"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ConsumerLagGrowing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ConsumerLagGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Consumer group scorer is falling behind on payments.events"
+              description: "Group scorer is 640 records behind on payments.events and was still growing 3 minutes ago. The consumer is stopped, stalled on a poison record, or too slow."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+      # The scorer catches up at 15m: the alert resolves.
+      - eval_time: 17m
+        alertname: ConsumerLagGrowing
+        exp_alerts: []
+
+  # The lag monitor (in outbox-relay) goes down: the target is down, the lag
+  # poll goes stale, then the series are gone.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="outbox-relay",instance="outbox-relay:8083"}'
+        values: '1x20 0x100'
+      - series: 'up{job="scorer",instance="scorer:8082"}'
+        values: '1x120'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer",topic="payments.events"}'
+        values: '0+15x20 stale _x100'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="backoffice-account-context",topic="payments.events"}'
+        values: '0+15x20 stale _x100'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="triage-agent",topic="cases.events"}'
+        values: '0+15x20 stale _x100'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TargetDown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: outbox-relay
+              instance: outbox-relay:8083
+            exp_annotations:
+              summary: "outbox-relay is down"
+              description: "Prometheus could not scrape outbox-relay:8083 (job outbox-relay) for 1 minute. If this is outbox-relay, lag and outbox metrics are not reported."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+      - eval_time: 4m
+        alertname: ConsumerLagAbsent
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: ConsumerLagAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group: scorer
+            exp_annotations:
+              summary: "No consumer lag is being reported for group scorer"
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group scorer, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+          - exp_labels:
+              severity: critical
+              group: backoffice-account-context
+            exp_annotations:
+              summary: "No consumer lag is being reported for group backoffice-account-context"
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group backoffice-account-context, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+          - exp_labels:
+              severity: critical
+              group: triage-agent
+            exp_annotations:
+              summary: "No consumer lag is being reported for group triage-agent"
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group triage-agent, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+  # Only the scorer's lag series disappears while the backoffice group's stays
+  # fresh: the absent alert is per group, so it still fires, for the scorer only.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer",topic="payments.events"}'
+        values: '0+15x20 stale _x100'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="backoffice-account-context",topic="payments.events"}'
+        values: '0+15x120'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="triage-agent",topic="cases.events"}'
+        values: '0+15x120'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ConsumerLagAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group: scorer
+            exp_annotations:
+              summary: "No consumer lag is being reported for group scorer"
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group scorer, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+      - eval_time: 9m
+        alertname: ConsumerLagStale
+        exp_alerts: []
+
+  # Only the triage agent's lag series is missing (it is not in LAG_CASES_GROUPS,
+  # or cases.events was never polled): the absent alert fires for it alone.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer",topic="payments.events"}'
+        values: '0+15x120'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="backoffice-account-context",topic="payments.events"}'
+        values: '0+15x120'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ConsumerLagAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group: triage-agent
+            exp_annotations:
+              summary: "No consumer lag is being reported for group triage-agent"
+              description: "No kafka_consumer_group_lag_last_success_timestamp_seconds series exists for group triage-agent, so its lag alerts cannot fire. The outbox-relay (which runs the lag monitor) is down or unscraped, the group is in neither LAG_GROUPS (scorer, backoffice) nor LAG_CASES_GROUPS (triage-agent), or no poll of it has ever succeeded. The three groups are hard-coded in this rule; update it if LAG_GROUPS changes."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+  # Only the scorer's poll goes stale (value stops advancing) while the other
+  # group keeps polling: stale fires for the scorer alone.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer",topic="payments.events"}'
+        values: '0+15x20 300x100'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="backoffice-account-context",topic="payments.events"}'
+        values: '0+15x120'
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="triage-agent",topic="cases.events"}'
+        values: '0+15x120'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ConsumerLagStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Consumer lag for group scorer has not been refreshed"
+              description: "The last successful lag poll of group scorer on payments.events was 240s ago, so the lag alerts cannot be trusted. The lag monitor in outbox-relay cannot reach Kafka or has hung."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+      - eval_time: 9m
+        alertname: ConsumerLagAbsent
+        exp_alerts: []
+
+  # The lag monitor is up but cannot poll Kafka: its last-success time stops
+  # advancing while the old lag series stay put.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_group_lag_last_success_timestamp_seconds{group="scorer",topic="payments.events"}'
+        values: '0+15x20 300x100'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ConsumerLagStale
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: ConsumerLagStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Consumer lag for group scorer has not been refreshed"
+              description: "The last successful lag poll of group scorer on payments.events was 240s ago, so the lag alerts cannot be trusted. The lag monitor in outbox-relay cannot reach Kafka or has hung."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md#the-lag-numbers-are-missing-or-stale
+
+  # A row that cannot be published: the oldest unpublished age keeps rising.
+  - interval: 15s
+    input_series:
+      - series: 'outbox_oldest_unpublished_age_seconds{job="outbox-relay"}'
+        values: '0x10 0+15x40 0x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OutboxRowStuck
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OutboxRowStuck
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: outbox-relay
+            exp_annotations:
+              summary: "The outbox relay is not publishing"
+              description: "The oldest unpublished outbox row is 315s old (normally under a second). The relay is down, Kafka is unreachable, or one row can never be published and blocks the rows behind it."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/outbox-stuck.md
+      - eval_time: 20m
+        alertname: OutboxRowStuck
+        exp_alerts: []
+
+  # Scorer errors (a failing dependency) are retried about once a second, 15 per
+  # 15s sample here. Healthy scored results, one transient error and a poison
+  # result (dead-lettered once, so a single increment) do not alert.
+  - interval: 15s
+    input_series:
+      - series: 'scorer_events_processed_total{job="scorer",result="poison"}'
+        values: '0x8 1x112'
+      - series: 'scorer_events_processed_total{job="scorer",result="scored"}'
+        values: '0+50x120'
+      - series: 'scorer_events_processed_total{job="scorer",result="error"}'
+        values: '0x20 1x20 1+15x40 601x40'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ScorerEventsFailing
+        exp_alerts: []
+      # One error blip at 5m (a single increment): never fires.
+      - eval_time: 8m
+        alertname: ScorerEventsFailing
+        exp_alerts: []
+      # Errors climb from 10m (15 per sample): firing after the 1m `for`.
+      - eval_time: 14m
+        alertname: ScorerEventsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: scorer
+              result: error
+            exp_annotations:
+              summary: "The scorer is failing to process events (error)"
+              description: "The scorer recorded 120 error results in 2 minutes: a dependency (Postgres, Redis) is failing and the scorer retries the record in place. A malformed event is not counted here: it is dead-lettered once and fires DeadLetteredRecords instead."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/consumer-lag.md
+      # The dependency recovers at 20m (counter stops): clears within ~2m.
+      - eval_time: 25m
+        alertname: ScorerEventsFailing
+        exp_alerts: []
+
+  # A record is dead-lettered by both groups at 5m: the alert fires at once for
+  # each group, stays for the 10m window, then clears. The series exist at 0
+  # from the start (Consume registers them), so the first increment counts. A
+  # group that never dead-letters stays quiet.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_dead_lettered_total{job="scorer",group="scorer",topic="payments.events"}'
+        values: '0x20 1x200'
+      - series: 'kafka_consumer_dead_lettered_total{job="backoffice",group="backoffice-account-context",topic="payments.events"}'
+        values: '0x20 1x200'
+      - series: 'kafka_consumer_dead_lettered_total{job="other",group="quiet",topic="payments.events"}'
+        values: '0x220'
+      - series: 'kafka_consumer_dead_lettered_total{job="triage-agent",group="triage-agent",topic="cases.events"}'
+        values: '0x20 1x200'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DeadLetteredRecords
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DeadLetteredRecords
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: scorer
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Group scorer dead-lettered records from payments.events"
+              description: "Group scorer moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
+          - exp_labels:
+              severity: warning
+              job: backoffice
+              group: backoffice-account-context
+              topic: payments.events
+            exp_annotations:
+              summary: "Group backoffice-account-context dead-lettered records from payments.events"
+              description: "Group backoffice-account-context moved 1 record(s) from payments.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in payments.events.dlq for a person to inspect and replay them. Consumption continues."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              group: triage-agent
+              topic: cases.events
+            exp_annotations:
+              summary: "Group triage-agent dead-lettered records from cases.events"
+              description: "Group triage-agent moved 1 record(s) from cases.events to the dead-letter topic in the last 10 minutes. They could not be processed (malformed or otherwise unprocessable, so this group skipped them) and wait in cases.events.dlq for a person to inspect and replay them. Consumption continues."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md
+      # The window moves past the increment: resolved.
+      - eval_time: 25m
+        alertname: DeadLetteredRecords
+        exp_alerts: []
+
+  # A contract break: the scorer dead-letters 3 records per 15s sample from
+  # about 2m (every payment). The single-record warning fires at once; the
+  # critical burst alert fires once more than 10 are dead-lettered inside 5
+  # minutes. The projector's lone dead letter never reaches the burst alert.
+  - interval: 15s
+    input_series:
+      - series: 'kafka_consumer_dead_lettered_total{job="scorer",group="scorer",topic="payments.events"}'
+        values: '0x8 0+3x20 60x80'
+      - series: 'kafka_consumer_dead_lettered_total{job="backoffice",group="backoffice-account-context",topic="payments.events"}'
+        values: '0x8 1x92'
+    alert_rule_test:
+      # Just starting (3 per sample from 2m15s): well under 10.
+      - eval_time: 2m15s
+        alertname: DeadLetterBurst
+        exp_alerts: []
+      # 15 by 3m30s: firing, for the scorer only (the projector has 1).
+      - eval_time: 3m30s
+        alertname: DeadLetterBurst
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group: scorer
+              topic: payments.events
+            exp_annotations:
+              summary: "Group scorer is dead-lettering payments.events in bulk"
+              description: "Group scorer dead-lettered 15 records from payments.events in 5 minutes. A few bad records are a one-off; this many means something is producing records the consumer cannot read (a contract or deploy change), so this group is not processing the records on payments.events even though lag stays near 0."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/dead-letter-queue.md#a-burst-of-dead-letters
+      # The counter stops at 7m (60) and the 5m window moves past it: resolved.
+      - eval_time: 25m
+        alertname: DeadLetterBurst
+        exp_alerts: []
+
+  # Model config errors: with the 5 minute backoff an attempt (one increment)
+  # comes every 5 minutes, which the 10m window always contains.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="config"}'
+        values: '0x8 1x19 2x19 3x19 4x19 4x80'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TriageModelConfigErrors
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: TriageModelConfigErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: config
+            exp_annotations:
+              summary: "The triage agent's model calls are refused (credential, billing or model name)"
+              description: "The model provider answered 401, 402, 403 or 404 to the triage agent in the last 10 minutes. The key is wrong, revoked or out of credit, or the model name is not available to it. The agent retries the record with a delay of up to 5 minutes, stores nothing and sends no case to manual triage, so new cases get no recommendation (the consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the signal)."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-model-credential-billing-or-name-is-refused
+      # Fixed at about 20m: the window empties and the alert resolves.
+      - eval_time: 40m
+        alertname: TriageModelConfigErrors
+        exp_alerts: []
+
+  # A rejected request (400, 413) sent a case to manual triage.
+  - interval: 15s
+    input_series:
+      - series: 'triage_outcomes_total{job="triage-agent",outcome="model_rejected"}'
+        values: '0x8 1x100'
+      - series: 'triage_outcomes_total{job="triage-agent",outcome="manual_triage"}'
+        values: '0x8 1x100'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TriageModelRejected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TriageModelRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              outcome: model_rejected
+            exp_annotations:
+              summary: "The model provider rejected a triage request, and a case went to manual triage"
+              description: "The provider answered 400 or 413 to the triage agent in the last 10 minutes, so those cases were stored as needs_manual_triage with a model_rejected guardrail entry. One case may have an oversized conversation; several mean a bug in the request the adapter builds."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#requests-the-provider-rejects
+      - eval_time: 20m
+        alertname: TriageModelRejected
+        exp_alerts: []
+
+  # Transient model errors (429, 5xx, connection). Outage: failures at once for
+  # three attempts, then with the backoff (4s, 8s ... 5 minutes) one attempt
+  # about every 5 minutes. The alert holds through the quiet gaps and resolves
+  # once the provider recovers and the window empties.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        # 0 until 1m, then 3 quick failures, then +1 about every 5m (20 samples)
+        # for 40m, then no more errors.
+        values: '0x4 3x16 4x19 5x19 6x19 7x19 8x19 9x19 10x19 11x19 12x19 12x400'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0x500'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
+      # Still firing in the middle of the long gaps between attempts.
+      - eval_time: 38m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
+      # The last error is at about 49m; the window empties by 60m and it resolves.
+      - eval_time: 80m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+
+  # A blip: failures in the first three minutes, then the provider recovers. The
+  # condition holds for about 13 minutes (the 10m window empties), so it is only
+  # the 15m "for" that keeps it from firing. Nothing is recommended meanwhile.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0x4 1x4 2x4 3x400'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0x500'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+
+  # Sporadic transient errors while cases are still being recommended: a flaky
+  # provider that the retries absorb. It must not fire.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0+1x160'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0+1x160'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TriageModelTransientErrors
+        exp_alerts: []
+
+  # The recommended series is absent during an outage (the agent is not scraped for it, or has not
+  # registered it): the guard fails open and the alert fires.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0x4 3x16 4x19 5x19 6x19 7x19 8x19 9x19 10x19 11x19 12x19 12x19'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
+
+  # The agent restarts mid-outage: a scrape gap and the errors counter resets to 0. Errors keep arriving, so
+  # the alert fires 15 minutes after the restart (restart at about 20m, checked at 45m). Here the recommended
+  # series is not re-registered after the restart: it never comes back.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0x4 3x16 4x19 5x19 6x19 _x8 1x19 2x19 3x19 4x19 5x19 6x19 7x19 8x19 9x19 10x19'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '0x77 _x400' # the series does not come back after the restart
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting
+
+  # Same restart, as it really happens: NewMetrics re-registers the recommended series at 0, so it comes
+  # back at 0 after a reset from a non-zero value.
+  - interval: 15s
+    input_series:
+      - series: 'triage_model_errors_total{job="triage-agent",kind="transient"}'
+        values: '0x4 3x16 4x19 5x19 6x19 _x8 1x19 2x19 3x19 4x19 5x19 6x19 7x19 8x19 9x19 10x19'
+      - series: 'triage_cases_total{job="triage-agent",result="recommended"}'
+        values: '5x77 _x8 0x400'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TriageModelTransientErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: triage-agent
+              kind: transient
+            exp_annotations:
+              summary: "The triage agent's model calls have been failing for 15 minutes (rate limit, overload or outage)"
+              description: "Every 10 minute window for the last 15 minutes holds a transient model error (429, 5xx or a connection failure) and no case got a recommendation. The agent retries each record in place with a growing delay of up to 5 minutes and sends no case to manual triage, so new cases get no recommendation. A 429 that does not clear is usually a spend cap. Consumer lag grows, but ConsumerLagHigh needs more than 100 cases behind, so this alert is the earlier signal."
+              runbook_url: https://github.com/TheJacobRoberts/casefile/blob/main/docs/runbooks/triage-model.md#the-provider-keeps-failing-or-rate-limiting

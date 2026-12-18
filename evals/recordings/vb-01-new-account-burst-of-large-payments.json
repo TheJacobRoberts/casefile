@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "vb-01-new-account-burst-of-large-payments",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:25:03Z",
+ "turns": [
+  {
+   "request_sha256": "f23f7b477155efe9a1332d28a2bace8ec8afe431206cda5002a483afdbe66ac1",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01AERjrBvN1g6HAXSy1anCPq",
+      "name": "get_case",
+      "input": {
+       "case_id": "e2946b3e-43aa-592e-9cc3-684cdae164a4"
+      }
+     },
+     {
+      "id": "toolu_015TP41Xfa8nKQmi1jrb3tGX",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "e2946b3e-43aa-592e-9cc3-684cdae164a4"
+      }
+     },
+     {
+      "id": "toolu_019CKTgiMUs6QGFAwZAvRPcz",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "e2946b3e-43aa-592e-9cc3-684cdae164a4"
+      }
+     },
+     {
+      "id": "toolu_01YEGLzbA82fEDGf1WyJg6DZ",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "e2946b3e-43aa-592e-9cc3-684cdae164a4"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 296,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 132
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "522fd79abe87522ae6b12b5bb82dd9f865d4a8551c8b327925e34be8e8d1ab40",
+   "response": {
+    "text": "{\"verdict\": \"fraud\", \"confidence\": 0.85, \"reasoning\": \"The account made 20 payments of exactly 49.99 USD in 20 seconds, one per second, switching between two devices each time. That looks scripted, not like a person paying. One of the devices, dev-52b7e9, was first seen less than a minute before the burst, and another account, acct-926377, has also paid from it. The other device was first seen only five days earlier. Five of the six closed velocity_burst cases with similar scores were found to be fraud. I saw no customer or analyst comments that could explain the burst. The analyst should also check acct-926377, since it shares the new device.\", \"evidence_ids\": [\"e2946b3e-43aa-592e-9cc3-684cdae164a4\", \"timeline:2\", \"acct-926310\", \"306ff085-1201-5398-a1c1-d3d85db08901\", \"5b2905cb-1c38-561d-945c-1886cc6dbe3c\", \"dev-52b7e8\", \"dev-52b7e9\", \"acct-926377\", \"39b5cbef-0ec1-598a-ae37-8674d4196812\", \"a3aca8c0-2b3d-51ce-9953-cf6719338f86\", \"37c44a89-b56a-5cf0-9a5c-805d779c443c\", \"c8e7e9bc-fab8-534f-8bc6-66865f18a58c\", \"60fe4675-a905-5b3f-9f79-339d20b32495\", \"1982f7e2-9c69-5d93-9bc4-7c05bbb7b701\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 582,
+     "cache_read_tokens": 1533,
+     "cache_write_tokens": 4922
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "vb-03-payroll-run-long-clean-history",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:24:48Z",
+ "turns": [
+  {
+   "request_sha256": "feb865ddb9e6fbffae58371544ba596a5da2b42343ab66843624682121be4aa3",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01YaUFbAEkMDz3hftp3kWT7e",
+      "name": "get_case",
+      "input": {
+       "case_id": "b9e60775-02b1-545a-b168-54ebba0f5fd8"
+      }
+     },
+     {
+      "id": "toolu_01N8F2DizHvb3Pih6pig7Dbv",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "b9e60775-02b1-545a-b168-54ebba0f5fd8"
+      }
+     },
+     {
+      "id": "toolu_0132mJwEqeTYthykyXs9KET6",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "b9e60775-02b1-545a-b168-54ebba0f5fd8"
+      }
+     },
+     {
+      "id": "toolu_01RxxcrSzzWwVGeqa762PMV7",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "b9e60775-02b1-545a-b168-54ebba0f5fd8"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 296,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 132
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "7107b10740846c10dde7af87985873c746806f04ff671b9b7427ad1d0c0f025b",
+   "response": {
+    "text": "{\"verdict\": \"legitimate\", \"confidence\": 0.62, \"reasoning\": \"The rule fired on a burst of 20 USD payments, one per second, from 09:00:29 to 09:00:48. The amounts run from $1,430 to $2,510, total about $36,700, and repeat the same cycle of 8 values, so the payments are clearly automated. They all come from one device, dev-2fa930, which the account has used since October 2025, and no other account shares that device. This account had three earlier velocity_burst cases in late October 2026, and all were closed as legitimate. That fits a recurring monthly batch, such as payouts or payroll, rather than a takeover. Before closing, the analyst should confirm that the account is expected to send automated batches of this size. I could only see the 20 most recent payments, so I could not check the account's normal baseline.\", \"evidence_ids\": [\"b9e60775-02b1-545a-b168-54ebba0f5fd8\", \"7d6f59bb-753d-5d76-8f99-5373a05ba531\", \"0e96bbfc-af4e-5b0a-bc24-e99dd034931d\", \"dev-2fa930\", \"acct-290417\", \"35fe0e77-acd6-5e99-bc04-a0ff6e049217\", \"c12c90b4-c60b-5abb-9a6d-0ec843059f41\", \"32c826b0-6d7c-5672-96bd-06101d3b71a5\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 930,
+     "cache_read_tokens": 1533,
+     "cache_write_tokens": 4708
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

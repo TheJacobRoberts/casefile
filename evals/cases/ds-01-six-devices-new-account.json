@@ -1,0 +1,79 @@
+{
+ "id": "ds-01-six-devices-new-account",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "live": true,
+ "summary": "A new account pays 189.00 to 420.00 from six different devices in 35 minutes. Five other accounts share two or more of those devices and the rule's closed cases are fraud.",
+ "rule": "device_sharing",
+ "score": 80,
+ "account_id": "acct-612044",
+ "created_at": "2026-11-16T10:05:30Z",
+ "payments": [
+  {
+   "amounts": [
+    24900,
+    31500,
+    18750,
+    27000,
+    19900,
+    42000
+   ],
+   "devices": [
+    "dev-a1f3",
+    "dev-b27c",
+    "dev-c3d9",
+    "dev-d41e",
+    "dev-e50a",
+    "dev-f6b8"
+   ],
+   "every": "7m",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-612051",
+   "shared_devices": [
+    "dev-a1f3",
+    "dev-b27c"
+   ]
+  },
+  {
+   "account_id": "acct-612060",
+   "shared_devices": [
+    "dev-b27c",
+    "dev-c3d9",
+    "dev-d41e"
+   ]
+  },
+  {
+   "account_id": "acct-612077",
+   "shared_devices": [
+    "dev-c3d9",
+    "dev-e50a"
+   ]
+  },
+  {
+   "account_id": "acct-612093",
+   "shared_devices": [
+    "dev-d41e",
+    "dev-f6b8"
+   ]
+  },
+  {
+   "account_id": "acct-612110",
+   "shared_devices": [
+    "dev-e50a",
+    "dev-f6b8"
+   ]
+  }
+ ],
+ "similar": [
+  {
+   "count": 5,
+   "resolution": "fraud"
+  }
+ ]
+}

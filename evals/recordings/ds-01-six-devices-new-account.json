@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "ds-01-six-devices-new-account",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:24:09Z",
+ "turns": [
+  {
+   "request_sha256": "46872fabd7b3289d63621e018625f2099243c20b8b7a133b95165bac5e37d1bc",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01RMxdF2RqXPA3LemVQAaAcz",
+      "name": "get_case",
+      "input": {
+       "case_id": "4bba5f41-01ed-50e8-85c1-20f5e8ae5bb5"
+      }
+     },
+     {
+      "id": "toolu_017bA5bC7u5k3tqgkhdY4MLt",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "4bba5f41-01ed-50e8-85c1-20f5e8ae5bb5"
+      }
+     },
+     {
+      "id": "toolu_01JvixbG8mABUHYvPTC3uryP",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "4bba5f41-01ed-50e8-85c1-20f5e8ae5bb5"
+      }
+     },
+     {
+      "id": "toolu_01KfdiQZjeVQ6gfmCrAifK17",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "4bba5f41-01ed-50e8-85c1-20f5e8ae5bb5"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 312,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 135
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "73e5933d119cd66983eb4c84f0323d67938737d0dd2155cc60d039c62ea5b0bb",
+   "response": {
+    "text": "{\"verdict\": \"fraud\", \"confidence\": 0.85, \"reasoning\": \"Over 35 minutes (09:30 to 10:05 on 2026-11-16), acct-612044 made six payments from six different devices, a new device every 7 minutes. Each device was seen only once. All six devices are shared with five other accounts (acct-612051, acct-612060, acct-612077, acct-612093, acct-612110), which overlap with each other and look like a device-sharing ring. The payments total about $1,640, and the one that triggered the rule was the largest at $420. All five earlier device_sharing cases with similar scores (73 to 86) were closed as fraud. The account is still active and no analyst has commented on the case yet.\", \"evidence_ids\": [\"4bba5f41-01ed-50e8-85c1-20f5e8ae5bb5\", \"timeline:2\", \"acct-612044\", \"cc4266cf-8105-56f9-b396-64854ff02cf4\", \"1f70affc-32ea-5972-b1c8-436115d987e4\", \"dev-a1f3\", \"dev-b27c\", \"dev-c3d9\", \"dev-d41e\", \"dev-e50a\", \"dev-f6b8\", \"acct-612051\", \"acct-612060\", \"acct-612077\", \"acct-612093\", \"acct-612110\", \"fee0cdd1-1b59-51d2-8cdb-093023344b1d\", \"cd0a90d3-499e-5095-ab55-1656eb0a7b31\", \"a2b57ed4-8e19-5e19-a119-51c2229d53d0\", \"ea4635c2-bd2b-5d12-9615-73786197f45f\", \"2fa8f527-b7a8-580f-b0ec-fbe10aba74f1\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 578,
+     "cache_read_tokens": 1536,
+     "cache_write_tokens": 3268
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

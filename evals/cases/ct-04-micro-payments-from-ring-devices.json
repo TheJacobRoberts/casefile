@@ -1,0 +1,73 @@
+{
+ "id": "ct-04-micro-payments-from-ring-devices",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "summary": "Six micro-payments alternating between two devices that two other accounts share; the lead's comment ties the cluster to a case already closed as fraud.",
+ "rule": "card_testing",
+ "score": 65,
+ "account_id": "acct-419906",
+ "created_at": "2026-11-20T13:26:51Z",
+ "payments": [
+  {
+   "amounts": [
+    2500,
+    2500
+   ],
+   "devices": [
+    "dev-8a5e12"
+   ],
+   "every": "30m",
+   "ends": "-72h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    100,
+    200,
+    100,
+    150,
+    100,
+    175
+   ],
+   "devices": [
+    "dev-8a5e12",
+    "dev-8a5e13"
+   ],
+   "every": "70s",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-419911",
+   "shared_devices": [
+    "dev-8a5e12",
+    "dev-8a5e13"
+   ]
+  },
+  {
+   "account_id": "acct-420044",
+   "shared_devices": [
+    "dev-8a5e13"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "actor": "lead-1",
+   "at": "9m",
+   "text": "Same device cluster as the case we closed as fraud on Tuesday."
+  }
+ ],
+ "similar": [
+  {
+   "count": 4,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1
+  }
+ ]
+}

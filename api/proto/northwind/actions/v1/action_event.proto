@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package northwind.actions.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// ActionEvent is the payload of records on the actions.events topic. Records are
+// keyed by account_id, so every event for an account is in order on one
+// partition. Only executed actions are published: a requested, approved-but-not-
+// yet-executed or rejected action produces no event. Delivery is at least once:
+// consumers must tolerate duplicates (a second event with the same action_id is
+// a duplicate).
+message ActionEvent {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The account was set to frozen.
+    KIND_FREEZE = 1;
+    // The account was set back to active.
+    KIND_UNFREEZE = 2;
+  }
+
+  Kind kind = 1;
+  string action_id = 2;
+  string case_id = 3;
+  string account_id = 4;
+  string requested_by = 5;
+  string approved_by = 6;
+  // When the action was executed (the account's status changed).
+  google.protobuf.Timestamp executed_at = 7;
+  string tenant_id = 8;
+}

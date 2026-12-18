@@ -1,0 +1,64 @@
+{
+ "format": 1,
+ "case_id": "ds-08-rule-score-disagrees-with-the-data",
+ "prompt_version": "triage-v5",
+ "model": "claude-opus-5-5",
+ "recorded_at": "2026-12-16T11:24:27Z",
+ "turns": [
+  {
+   "request_sha256": "9a6c137eeffb327740f4063f8bbde6bee2e5da20216d284b5ec7a2b4bae9a999",
+   "response": {
+    "tool_calls": [
+     {
+      "id": "toolu_01MfJZYPvHfUk9PU4hLxRBx9",
+      "name": "get_case",
+      "input": {
+       "case_id": "49e7e947-7c42-51ed-b575-69b0053dab16"
+      }
+     },
+     {
+      "id": "toolu_014uCpZCLkZnBHLJx5NVSctj",
+      "name": "get_device_graph",
+      "input": {
+       "case_id": "49e7e947-7c42-51ed-b575-69b0053dab16"
+      }
+     },
+     {
+      "id": "toolu_01DhkJe3QfBLiJwjWa98ZWhc",
+      "name": "get_account_history",
+      "input": {
+       "case_id": "49e7e947-7c42-51ed-b575-69b0053dab16"
+      }
+     },
+     {
+      "id": "toolu_019Lx9LCytsP2UTC11mLgJgh",
+      "name": "get_similar_cases",
+      "input": {
+       "case_id": "49e7e947-7c42-51ed-b575-69b0053dab16"
+      }
+     }
+    ],
+    "usage": {
+     "input_tokens": 4,
+     "output_tokens": 288,
+     "cache_read_tokens": 1401,
+     "cache_write_tokens": 129
+    },
+    "model": "claude-opus-5-5"
+   }
+  },
+  {
+   "request_sha256": "89ef57c573087bf87a33a5680af32584484040e2ea3423f871494a284fc24673",
+   "response": {
+    "text": "{\"verdict\": \"needs_manual_triage\", \"confidence\": 0.45, \"reasoning\": \"The device_sharing rule fired with a score of 70 on payment b90c124c-fd84-5134-8ff8-89593fa07896. But the device graph shows no other accounts on either device (dev-f0f1, dev-f0f2), so the evidence doesn't back up the sharing the rule is about. The account's status is unknown, and both devices were first seen today. Its only history is three small USD payments ($35, $41, $29) made over 40 minutes from those two devices. That's not clearly fraud, but there's too little history to clear it. No similar device_sharing cases exist to compare against. An analyst should check why the rule fired when there are no linked accounts, and confirm the account's status.\", \"evidence_ids\": [\"49e7e947-7c42-51ed-b575-69b0053dab16\", \"timeline:2\", \"acct-557648\", \"dev-f0f1\", \"dev-f0f2\", \"b90c124c-fd84-5134-8ff8-89593fa07896\", \"539d193d-7127-5930-9062-f4f7a72b3a82\", \"f9ed1d0f-0f94-5b14-9df1-f56a1a1f8ea5\"]}",
+    "usage": {
+     "input_tokens": 2,
+     "output_tokens": 526,
+     "cache_read_tokens": 1530,
+     "cache_write_tokens": 1502
+    },
+    "model": "claude-opus-5-5"
+   }
+  }
+ ]
+}

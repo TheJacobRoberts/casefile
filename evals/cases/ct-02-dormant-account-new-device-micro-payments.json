@@ -1,0 +1,71 @@
+{
+ "id": "ct-02-dormant-account-new-device-micro-payments",
+ "label": "clear_fraud",
+ "expected": [
+  "fraud"
+ ],
+ "summary": "An account quiet for eleven months makes seven micro-payments from a device first seen minutes ago, not the one it always used: account takeover testing a stolen card.",
+ "rule": "card_testing",
+ "score": 70,
+ "account_id": "acct-204518",
+ "created_at": "2026-11-14T03:22:40Z",
+ "payments": [
+  {
+   "amounts": [
+    3499,
+    5200,
+    2850,
+    4100,
+    3990,
+    6020
+   ],
+   "devices": [
+    "dev-71ac02"
+   ],
+   "every": "720h",
+   "ends": "-7900h",
+   "currency": "USD"
+  },
+  {
+   "amounts": [
+    100,
+    150,
+    100,
+    199,
+    100,
+    120,
+    100
+   ],
+   "devices": [
+    "dev-e4408d"
+   ],
+   "every": "52s",
+   "currency": "USD"
+  }
+ ],
+ "linked_accounts": [
+  {
+   "account_id": "acct-702215",
+   "shared_devices": [
+    "dev-e4408d"
+   ]
+  }
+ ],
+ "comments": [
+  {
+   "actor": "analyst-2",
+   "at": "4m",
+   "text": "Support log: no password reset or email change on this account, and it has been quiet since last December."
+  }
+ ],
+ "similar": [
+  {
+   "count": 4,
+   "resolution": "fraud"
+  },
+  {
+   "count": 1,
+   "resolution": "legitimate"
+  }
+ ]
+}

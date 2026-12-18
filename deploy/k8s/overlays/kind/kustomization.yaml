@@ -1,0 +1,38 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# kind-only: expose the services on the node's NodePorts, which cluster.yaml
+# maps to loopback ports on the host. (cluster.yaml is not a resource.)
+resources:
+  - ../../base
+
+patches:
+  - target: {kind: Service, name: ingest}
+    patch: |-
+      - {op: replace, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30080}
+      - {op: add, path: /spec/ports/1/nodePort, value: 30090}
+  - target: {kind: Service, name: backoffice}
+    patch: |-
+      - {op: replace, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30081}
+  - target: {kind: Service, name: outbox-relay}
+    patch: |-
+      - {op: replace, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30083}
+  - target: {kind: Service, name: triage-agent}
+    patch: |-
+      - {op: replace, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30084}
+  - target: {kind: Service, name: prometheus}
+    patch: |-
+      - {op: replace, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30091}
+  - target: {kind: Service, name: grafana}
+    patch: |-
+      - {op: replace, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30300}
+  - target: {kind: Service, name: jaeger}
+    patch: |-
+      - {op: replace, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30686}
