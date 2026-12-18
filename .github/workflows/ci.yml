@@ -28,7 +28,12 @@ jobs:
           key: kubeconform-${{ hashFiles('scripts/k8s-validate.sh') }}
       # Same target developers run locally. The runner has Docker, which the
       # testcontainers integration tests need.
+      - run: df -h / /var/lib/docker
       - run: make verify
+      # The private-repo runner's disk is small; this shows how close the run
+      # came to filling it (see storage_min_free_bytes in testsupport).
+      - if: always()
+        run: df -h / /var/lib/docker
 
   # Terraform for the optional AWS demo: formatting, validate and tflint, with
   # no AWS credentials and no AWS calls. Not part of make verify because the

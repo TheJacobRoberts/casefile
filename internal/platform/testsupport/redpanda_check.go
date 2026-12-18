@@ -60,8 +60,8 @@ func writeProbe(ctx context.Context, brokers []string) error {
 
 // brokerDiagnostics gathers, best effort, what a failed write check needs to
 // be understood: where "localhost" resolves, the container's port bindings,
-// the brokers its metadata advertises, rpk's view of the cluster, and the end
-// of its log.
+// the brokers its metadata advertises, rpk's view of the cluster, the free
+// space on its data volume, and the end of its log.
 func brokerDiagnostics(c *redpanda.Container, brokers []string) string {
 	var b strings.Builder
 	// Each step gets its own deadline, so one that hangs leaves the rest.
@@ -93,6 +93,9 @@ func brokerDiagnostics(c *redpanda.Container, brokers []string) string {
 	})
 	step("rpk cluster health", func(ctx context.Context) string { return execOutput(ctx, c, "rpk", "cluster", "health") })
 	step("rpk topic list", func(ctx context.Context) string { return execOutput(ctx, c, "rpk", "topic", "list") })
+	step("free space on the broker's data volume", func(ctx context.Context) string {
+		return execOutput(ctx, c, "df", "-h", "/var/lib/redpanda/data")
+	})
 	step("broker log (last 60 lines)", func(ctx context.Context) string {
 		rc, err := c.Logs(ctx)
 		if err != nil {

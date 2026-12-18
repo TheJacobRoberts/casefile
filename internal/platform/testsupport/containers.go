@@ -165,8 +165,17 @@ func DedicatedRedpanda(t *testing.T) (*redpanda.Container, []string) {
 	return c, []string{broker}
 }
 
+// testBrokerMinFreeBytes replaces Redpanda's default write reserve of 5 GiB.
+// Below the reserve the broker answers every produce with KAFKA_STORAGE_ERROR
+// (which clients retry until they time out) while still reporting itself
+// healthy. Test brokers hold kilobytes, and a CI runner's disk can drop below
+// 5 GiB partway through make verify, so the default failed every Kafka test
+// that ran after that point.
+const testBrokerMinFreeBytes = 10 << 20
+
 func startRedpanda(ctx context.Context) (*redpanda.Container, error) {
-	return redpanda.Run(ctx, "docker.redpanda.com/redpandadata/redpanda:v24.3.18")
+	return redpanda.Run(ctx, "docker.redpanda.com/redpandadata/redpanda:v24.3.18",
+		redpanda.WithBootstrapConfig("storage_min_free_bytes", testBrokerMinFreeBytes))
 }
 
 // AppPassword is the application role's password in test databases.
