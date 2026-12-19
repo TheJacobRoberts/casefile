@@ -22,6 +22,8 @@ export const CONTRAST_PAIRS: ReadonlyArray<readonly [fg: string, bg: string]> = 
   ["--danger-fg", "--panel"],
   ["--danger-fg", "--bg"],
   ["--ink", "--accent-wash"],
+  // Timeline meta text and payload labels inside a highlighted item.
+  ["--ink-muted", "--accent-wash"],
 ];
 
 // Borders that mark an input, button, toggle or dialog edge. WCAG 1.4.11 asks
@@ -29,6 +31,9 @@ export const CONTRAST_PAIRS: ReadonlyArray<readonly [fg: string, bg: string]> = 
 export const NON_TEXT_PAIRS: ReadonlyArray<readonly [fg: string, bg: string]> = [
   ["--hairline-strong", "--bg"],
   ["--hairline-strong", "--panel"],
+  // Timeline nodes: filled (human, agent) or outlined (system) in ink.
+  ["--ink", "--bg"],
+  ["--ink", "--panel"],
   // Filled score-meter segments, against the page behind the queue.
   ["--sev-low-fg", "--bg"],
   ["--sev-med-fg", "--bg"],

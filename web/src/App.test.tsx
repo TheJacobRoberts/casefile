@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { setToken } from "./auth";
-import { fetchMock, json, requested, session, stub, USERS, kase, type Handler } from "./test-helpers";
+import { fetchMock, json, pairsOf, requested, session, stub, USERS, kase, type Handler } from "./test-helpers";
 
 beforeEach(() => {
   setToken("dev-token-analyst-1");
@@ -250,9 +250,11 @@ describe("case detail", () => {
       "AI recommendation (advice only)",
     ]);
     expect(screen.getByText("Looks like testing")).toBeInTheDocument();
-    // Details: fields separated by semicolons, lists as comma-separated values.
-    expect(items[1]).toHaveTextContent("rule: card_testing; score: 80");
-    expect(items[4]).toHaveTextContent('verdict: fraud; evidence ids: c1, e1; note: {"a":1}');
+    // Details: labelled pairs; a list of identifiers has one copyable value each; a nested value is JSON.
+    expect(pairsOf(items[1])).toEqual({ rule: "card_testing", score: "80" });
+    expect(pairsOf(items[4])).toEqual({ verdict: "fraud", "evidence ids": "c1e1", note: '{"a":1}' });
+    expect(within(items[4]).getByRole("button", { name: "Copy c1" })).toBeInTheDocument();
+    expect(within(items[4]).getByRole("button", { name: "Copy e1" })).toBeInTheDocument();
 
     // Account context.
     expect(screen.getByText(/status:/)).toHaveTextContent("status: active");
@@ -268,7 +270,11 @@ describe("case detail", () => {
     expect(within(advice).getByText("Likely fraud")).toBeInTheDocument();
     expect(within(advice).getByText(/confidence 80%/)).toBeInTheDocument();
     expect(within(advice).getByText("A run of small payments looks like card testing.")).toBeInTheDocument();
-    expect(within(advice).getByText("c1, e1")).toBeInTheDocument();
+    // The evidence cited, exactly: e1 names a payment on the page (a button), c1 nothing (plain text).
+    const cited = within(advice).getByRole("group", { name: "Evidence cited" });
+    expect(await within(cited).findByRole("button", { name: "Show e1 in recent payments" })).toBeInTheDocument();
+    expect(cited.textContent).toBe("c1e1");
+    expect(within(cited).getByText("c1").closest("button")).toBeNull();
     expect(within(advice).getByText(/Model stub-triage-1, prompt triage-v1/)).toBeInTheDocument();
 
     // Actions, read only.

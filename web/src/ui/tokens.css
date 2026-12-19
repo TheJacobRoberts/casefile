@@ -101,6 +101,12 @@
   --meter-seg: 0.75rem;
   --meter-height: 0.25rem;
   --initials-size: 1.75rem;
+  --node-size: 0.75rem;
+  --node-top: calc((var(--text-14) * var(--leading) - var(--node-size)) / 2);
+  --rail-gutter: 1.75rem;
+  --width-pair-label: 7rem;
+  --target-min: 1.5rem;
+  --tracking-label: 0.04em;
 
   /* Motion: short ease-out, switched off by prefers-reduced-motion */
   --dur-fast: 120ms;

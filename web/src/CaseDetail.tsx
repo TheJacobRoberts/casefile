@@ -2,80 +2,51 @@ import { CaseControls } from "./CaseControls";
 import { useEffect, useRef, useState } from "react";
 import { useMe } from "./me";
 import { formatAmount, formatTime, ruleLabel, statusLabel } from "./format";
+import { paymentAnchor, resolveEvidence } from "./evidence";
+import { Recommendation as AdviceBox } from "./Recommendation";
+import { Timeline } from "./Timeline";
 import type { AccountContext, Case, CaseAction, CaseEvent, Recommendation } from "./types";
 import { Badge, STATUS_TONE } from "./ui/Badge";
 import { RelativeTime } from "./ui/RelativeTime";
 import { ScoreMeter } from "./ui/ScoreMeter";
+import { Skeleton } from "./ui/Skeleton";
 import { useApi, type Remote } from "./useApi";
-
-const EVENT_LABELS: Record<string, string> = {
-  created: "Case opened",
-  rule_hit: "Rule hit",
-  assigned: "Assigned",
-  reassigned: "Reassigned",
-  commented: "Comment added",
-  closed: "Case closed",
-  reopened: "Case reopened",
-  action_requested: "Action requested",
-  action_approved: "Action approved",
-  action_rejected: "Action rejected",
-  action_executed: "Action executed",
-  recommendation: "AI recommendation (advice only)",
-};
-
-const VERDICT_LABELS: Record<string, string> = {
-  fraud: "Likely fraud",
-  legitimate: "Likely legitimate",
-  needs_manual_triage: "Needs manual triage",
-};
 
 // One placeholder per field of the status line below, so the skeleton wraps like it.
 const STATUSLINE_FIELDS = ["rule", "score", "status", "assignee", "account", "opened"];
-
-export function eventLabel(type: string): string {
-  return EVENT_LABELS[type] ?? type.replace(/_/g, " ");
-}
 
 function Section<T>({
   title,
   remote,
   isEmpty,
   emptyText,
+  loading,
+  ledger,
   children,
 }: {
   title: string;
   remote: Remote<T>;
   isEmpty: (data: T) => boolean;
   emptyText: string;
+  // Replaces the "Loading…" line, e.g. with a skeleton shaped like the content.
+  loading?: React.ReactNode;
+  // Draws the empty and error states as designed boxes (the timeline and the
+  // recommendation); the other sections keep plain lines until they are restyled.
+  ledger?: boolean;
   children: (data: T) => React.ReactNode;
 }) {
   return (
-    <section>
+    <section className={ledger ? "section-ledger" : undefined}>
       <h3>{title}</h3>
-      {remote.state === "loading" && <p role="status">Loading {title.toLowerCase()}…</p>}
+      {remote.state === "loading" && (loading ?? <p role="status">Loading {title.toLowerCase()}…</p>)}
       {remote.state === "error" && (
-        <p role="alert">
+        <p role="alert" className="section-error">
           Could not load {title.toLowerCase()}: {remote.message}
         </p>
       )}
-      {remote.state === "ok" && (isEmpty(remote.data) ? <p>{emptyText}</p> : children(remote.data))}
+      {remote.state === "ok" && (isEmpty(remote.data) ? <p className="section-empty">{emptyText}</p> : children(remote.data))}
     </section>
   );
-}
-
-function detailValue(v: unknown): string {
-  if (Array.isArray(v)) return v.map((x) => (typeof x === "object" && x !== null ? JSON.stringify(x) : String(x))).join(", ");
-  return typeof v === "object" ? JSON.stringify(v) : String(v);
-}
-
-// Fields are separated by semicolons, so a list value can use commas.
-function payloadDetails(payload: CaseEvent["payload"]): string {
-  if (!payload) return "";
-  if (typeof payload.text === "string") return payload.text;
-  return Object.entries(payload)
-    .filter(([, v]) => v !== null && v !== "")
-    .map(([k, v]) => `${k.replace(/_/g, " ")}: ${detailValue(v)}`)
-    .join("; ");
 }
 
 export function CaseDetail({
@@ -105,6 +76,17 @@ export function CaseDetail({
   const account = useApi<AccountContext>(`${base}/account`, reload);
   const actions = useApi<{ actions: CaseAction[] }>(`${base}/actions`, reload);
   const recommendation = useApi<{ recommendation: Recommendation | null }>(`${base}/recommendation`, reload);
+  // The DOM id of the payment or event an evidence chip jumped to; cleared when focus leaves it.
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const jump = (anchor: string) => {
+    const el = document.getElementById(anchor);
+    if (!el) return;
+    setHighlight(anchor);
+    el.focus({ preventScroll: true });
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView?.({ block: "center", behavior: reduced ? "auto" : "smooth" });
+  };
+  const clearHighlight = (anchor: string) => setHighlight((h) => (h === anchor ? null : h));
 
   return (
     <article>
@@ -188,32 +170,26 @@ export function CaseDetail({
         remote={recommendation}
         isEmpty={(d) => !d.recommendation}
         emptyText="No AI recommendation yet."
+        loading={
+          <div className="advice">
+            <Skeleton lines={6} label="Loading recommendation…" />
+          </div>
+        }
+        ledger
       >
-        {(d) => {
-          const r = d.recommendation as Recommendation;
-          return (
-            <>
-              <p>
-                <em>Advice from an AI model, not a decision. The decision is yours; it cannot act on the account.</em>
-              </p>
-              <p>
-                <strong>{VERDICT_LABELS[r.verdict] ?? r.verdict}</strong>
-                {r.verdict !== "needs_manual_triage" && <>, confidence {Math.round(r.confidence * 100)}%</>}
-              </p>
-              <p>{r.reasoning}</p>
-              {r.evidence_ids.length > 0 && (
-                <p>
-                  Evidence cited: <code>{r.evidence_ids.join(", ")}</code>
-                </p>
-              )}
-              <p>
-                <small>
-                  Model {r.model}, prompt {r.prompt_version}, written {formatTime(r.created_at)}
-                </small>
-              </p>
-            </>
-          );
-        }}
+        {(d) => (
+          <AdviceBox
+            advice={d.recommendation as Recommendation}
+            resolve={(evidenceId) =>
+              resolveEvidence(
+                evidenceId,
+                events.state === "ok" ? events.data.events : undefined,
+                account.state === "ok" ? account.data.payments : undefined,
+              )
+            }
+            onJump={jump}
+          />
+        )}
       </Section>
 
       <Section
@@ -221,17 +197,10 @@ export function CaseDetail({
         remote={events}
         isEmpty={(d) => d.events.length === 0}
         emptyText="No events yet."
+        loading={<Skeleton lines={5} label="Loading timeline…" />}
+        ledger
       >
-        {(d) => (
-          <ol className="timeline">
-            {d.events.map((e) => (
-              <li key={e.id}>
-                <strong>{eventLabel(e.type)}</strong> by {e.actor} <time>{formatTime(e.at)}</time>
-                {payloadDetails(e.payload) && <div>{payloadDetails(e.payload)}</div>}
-              </li>
-            ))}
-          </ol>
-        )}
+        {(d) => <Timeline events={d.events} highlight={highlight} onBlurItem={clearHighlight} />}
       </Section>
 
       <Section
@@ -249,7 +218,7 @@ export function CaseDetail({
             {a.payments.length === 0 ? (
               <p>No payments recorded.</p>
             ) : (
-              <table>
+              <table className="payments-table">
                 <thead>
                   <tr>
                     <th scope="col">Time</th>
@@ -259,7 +228,13 @@ export function CaseDetail({
                 </thead>
                 <tbody>
                   {a.payments.map((p) => (
-                    <tr key={p.event_id}>
+                    <tr
+                      key={p.event_id}
+                      id={paymentAnchor(p.event_id)}
+                      tabIndex={-1}
+                      data-hit={highlight === paymentAnchor(p.event_id) ? "true" : undefined}
+                      onBlur={() => clearHighlight(paymentAnchor(p.event_id))}
+                    >
                       <td>{formatTime(p.occurred_at)}</td>
                       <td>{formatAmount(p.amount_minor, p.currency)}</td>
                       <td>{p.device_id ?? "none"}</td>

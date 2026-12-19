@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { setToken } from "./auth";
-import { fetchMock, json, kase, requested, session, stub, USERS, writes } from "./test-helpers";
+import { fetchMock, json, kase, pairsOf, requested, session, stub, USERS, writes } from "./test-helpers";
 import { formatTime } from "./format";
 import type { Case, CaseAction } from "./types";
 
@@ -211,7 +211,9 @@ describe("mutations", () => {
     await userEvent.selectOptions(await screen.findByLabelText("Reassign to"), "analyst-2");
     await userEvent.click(screen.getByRole("button", { name: "Reassign" }));
     await waitFor(() => expect(writes()).toEqual([{ call: "PUT /v1/cases/c1/assignee", body: { assignee: "analyst-2" } }]));
-    expect(await screen.findByText("analyst-2", { selector: "dd" })).toBeInTheDocument();
+    // On the status line (the timeline's own "assignee" pair also says analyst-2).
+    const assignee = screen.getByText("Assignee", { selector: "dt" }).parentElement!;
+    await waitFor(() => expect(within(assignee).getByText("analyst-2")).toBeInTheDocument());
   });
 
   it("posts a comment, clears the box and shows it on the timeline", async () => {
@@ -787,7 +789,9 @@ describe("timeline fallbacks (#15 review)", () => {
     window.location.hash = "#/cases/c1";
     render(<App />);
     expect(await screen.findByText("risk score changed")).toBeInTheDocument();
-    expect(screen.getByText('detail: {"from":40,"to":80}')).toBeInTheDocument();
+    const item = screen.getByText("risk score changed").closest("li")!;
+    // The empty "note" is left out; the nested value is JSON.
+    expect(pairsOf(item)).toEqual({ detail: '{"from":40,"to":80}' });
   });
 });
 
