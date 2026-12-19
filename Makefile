@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build screenshots mutate secrets-scan kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build a11y screenshots mutate secrets-scan kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
 
 help: ## List targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
 
 up: ## Start the full stack with Docker Compose (refuses if another checkout's stack is running)
 	bash scripts/stack-guard.sh up
@@ -97,7 +97,10 @@ GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1
 secrets-scan: ## Scan every branch's git history for secrets with gitleaks (Docker; config in .gitleaks.toml; not part of verify)
 	docker run --rm -v "$(CURDIR):/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --log-opts="--all" --redact --no-banner -v
 
-screenshots: web-build ## PNGs of the UI, Grafana and the README diagram in screenshots/ (needs a running, seeded stack: make demo; not part of verify)
+a11y: web-build ## axe-core scan of every UI screen in both themes, plus reflow checks, in the pinned Playwright image against a mocked backoffice (Docker; no stack needed; not part of verify)
+	bash scripts/a11y.sh
+
+screenshots: web-build ## PNGs of the UI (light and dark), Grafana and the README diagram in screenshots/ (needs a running, seeded stack: make demo; not part of verify)
 	bash scripts/screenshots.sh
 
 kind-up: ## Create the kind cluster (if missing), build and load the images, deploy everything and wait (needs Docker, kubectl)

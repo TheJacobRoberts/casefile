@@ -7,10 +7,10 @@ const listeners = new Set<() => void>();
 // Hardcoded copy of internal/platform/devusers (the Go source of truth); the
 // backoffice has no users endpoint. Used for sign-in and assignee choices.
 export const DEV_USERS = [
-  { id: "analyst-1", token: "dev-token-analyst-1" },
-  { id: "analyst-2", token: "dev-token-analyst-2" },
-  { id: "lead-1", token: "dev-token-lead-1" },
-  { id: "admin-1", token: "dev-token-admin-1" },
+  { id: "analyst-1", name: "Test Analyst One", role: "analyst", token: "dev-token-analyst-1" },
+  { id: "analyst-2", name: "Test Analyst Two", role: "analyst", token: "dev-token-analyst-2" },
+  { id: "lead-1", name: "Test Lead One", role: "lead", token: "dev-token-lead-1" },
+  { id: "admin-1", name: "Test Admin One", role: "admin", token: "dev-token-admin-1" },
 ];
 
 export function getToken(): string | null {

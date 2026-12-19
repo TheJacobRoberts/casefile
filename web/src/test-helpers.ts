@@ -57,3 +57,10 @@ export function writes(): { call: string; body: unknown }[] {
       };
     });
 }
+
+// The labelled pairs of a timeline item (or any dl) as name -> value text.
+export function pairsOf(el: HTMLElement): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const dt of el.querySelectorAll("dt")) out[dt.textContent ?? ""] = dt.nextElementSibling?.textContent ?? "";
+  return out;
+}

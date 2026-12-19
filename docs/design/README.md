@@ -8,7 +8,7 @@ How each part of the system works, as built: contracts, invariants, failure beha
 | Scoring | [scoring.md](scoring.md) | Rules and thresholds, scorer delivery, duplicate-safe scoring, scorer audit entries |
 | Kafka delivery | [kafka.md](kafka.md) | Partition leases and rebalance safety, batched commits and the load test, dead letters and replay, startup topics |
 | Casework and audit | [casework.md](casework.md) | Shared schema, identity and permissions, transactional outbox, timeline, account context, four-eyes actions, audit log query API |
-| Analyst UI | [ui.md](ui.md) | `web/` stack, views, permission mirror, tests |
+| Analyst UI | [ui.md](ui.md) | Design direction, `web/` stack, tokens and themes, views, permission mirror, motion, accessibility, screenshots, tests |
 | Observability | [observability.md](observability.md) | Tracing, metrics catalogue, dashboards, alerts and runbooks |
 | Triage agent | [triage.md](triage.md) | Agent loop and tools, guardrails, Claude adapter, cost metrics, evals |
 | Deployment | [deploy.md](deploy.md) | kind cluster, optional AWS demo |

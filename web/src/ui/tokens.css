@@ -1,0 +1,128 @@
+/*
+ * Design tokens: every colour, size, radius, duration and easing used by the
+ * UI. Component styles reference these and hold no visual literals.
+ *
+ * Colours are written once as light-dark(light, dark). `color-scheme` follows
+ * the system by default; the data-theme attribute (set by theme.ts from the
+ * stored override) forces one side. contrast.test.ts parses this file and
+ * checks every foreground/background pair listed in contrastPairs.ts against
+ * 4.5:1 in both themes, and the non-text pairs against 3:1.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces and ink */
+  --bg: light-dark(#f7f6f3, #141517);
+  --panel: light-dark(#ffffff, #1b1c1f);
+  --ink: light-dark(#1c1d1f, #e8e8e6);
+  --ink-muted: light-dark(#575b60, #a3a7ad);
+  --hairline: light-dark(#dcdad4, #2e3034);
+  --hairline-strong: light-dark(#8a8880, #6e7279);
+
+  /* The one accent: links, focus and the primary button. */
+  --accent: light-dark(#0b5f66, #5cc2c9);
+  --accent-ink: light-dark(#ffffff, #0d1112);
+  --accent-wash: light-dark(#e1efef, #17292b);
+
+  /* State colours: a text colour and its tint, always shown with text. */
+  --status-open-fg: light-dark(#8a4b00, #f0b45f);
+  --status-open-bg: light-dark(#fdf0dc, #3a2a12);
+  --status-review-fg: light-dark(#1f4f8f, #8db4f0);
+  --status-review-bg: light-dark(#e3ecf8, #1a2a44);
+  --status-closed-fg: light-dark(#4a4f55, #b0b4ba);
+  --status-closed-bg: light-dark(#ebeae6, #2a2c30);
+  --sev-low-fg: light-dark(#2f6b3a, #7fcf8c);
+  --sev-low-bg: light-dark(#e4f1e6, #17301b);
+  --sev-med-fg: light-dark(#8a4b00, #f0b45f);
+  --sev-med-bg: light-dark(#fdf0dc, #3a2a12);
+  --sev-high-fg: light-dark(#a31f1f, #ff9b94);
+  --sev-high-bg: light-dark(#fbe5e3, #3d1a18);
+  --warn-fg: light-dark(#8a4b00, #f0b45f);
+  --warn-bg: light-dark(#fdf0dc, #3a2a12);
+  --warn-border: light-dark(#d9a45c, #8a6a30);
+  --danger-fg: light-dark(#a31f1f, #ff9b94);
+  --danger-bg: light-dark(#fbe5e3, #3d1a18);
+
+  /* Type */
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --text-12: 0.75rem;
+  --text-13: 0.8125rem;
+  --text-14: 0.875rem;
+  --text-16: 1rem;
+  --text-20: 1.25rem;
+  --text-28: 1.75rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --leading: 1.45;
+  --leading-tight: 1.2;
+
+  /* Spacing: 4px grid */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  /* Shape */
+  --radius-control: 4px;
+  --radius-panel: 6px;
+  --radius-dot: 50%;
+  --border: 1px;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --shadow-float: 0 4px 16px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 55%));
+  --scrim: light-dark(rgb(20 21 23 / 40%), rgb(0 0 0 / 60%));
+
+  /* Sizes */
+  --control-height: 2rem;
+  --icon-size: 16px;
+  --icon-stroke: 1.5;
+  --width-panel: 28rem;
+  --width-dialog: 26rem;
+  --width-toast: 22rem;
+  --width-page: 64rem;
+  --width-rail: 5rem;
+  --width-menu: 14rem;
+  --width-queue: 37rem;
+  --width-filter-label: 5.5rem;
+  --width-case: 34rem;
+  --width-case-col: 26rem;
+  --width-approvals: 44rem;
+  --row-height: 2.5rem;
+  --col-rule: 8rem;
+  --col-score: 6rem;
+  --col-status: 9.5rem;
+  --col-assignee: 5rem;
+  --col-age: 6.5rem;
+  --width-queue-table: 35rem; /* the five fixed columns above; narrower screens scroll the table in its box */
+  --score-num-width: 3ch;
+  --meter-seg: 0.75rem;
+  --meter-height: 0.25rem;
+  --initials-size: 1.75rem;
+  --node-size: 0.75rem;
+  --node-top: calc((var(--text-14) * var(--leading) - var(--node-size)) / 2);
+  --rail-gutter: 1.75rem;
+  --width-pair-label: 7rem;
+  --target-min: 1.5rem;
+  --tracking-label: 0.04em;
+
+  /* Motion: short ease-out, switched off by prefers-reduced-motion */
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+  }
+}

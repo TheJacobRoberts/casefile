@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { setToken } from "./auth";
-import { fetchMock, json, requested, session, stub, USERS, kase, type Handler } from "./test-helpers";
+import { fetchMock, json, pairsOf, requested, session, stub, USERS, kase, type Handler } from "./test-helpers";
 
 beforeEach(() => {
   setToken("dev-token-analyst-1");
@@ -11,6 +11,15 @@ beforeEach(() => {
   window.location.hash = "";
 });
 afterEach(() => vi.unstubAllGlobals());
+
+// The copy buttons and the identifiers of a linked-account item, in document order.
+function idsOf(li: HTMLElement) {
+  return {
+    buttons: within(li).getAllByRole("button").map((b) => b.getAttribute("aria-label")),
+    codes: [...li.querySelectorAll("code")].map((c) => c.textContent),
+  };
+}
+
 
 describe("sign-in", () => {
   it("shows sign-in without a token and sends the chosen dev token", async () => {
@@ -24,6 +33,19 @@ describe("sign-in", () => {
     await screen.findByText("No cases match these filters.");
     const init = fetchMock.mock.calls[0][1] as RequestInit;
     expect(init.headers).toEqual({ Authorization: "Bearer dev-token-lead-1" });
+  });
+
+  it("lists each dev user as a row with name and role, under the development-only warning", () => {
+    setToken(null);
+    render(<App />);
+    expect(
+      screen.getByText("Development sign-in only. These tokens are public; never use this against a real deployment."),
+    ).toBeInTheDocument();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(4);
+    expect(within(rows[2]).getByText("Test Lead One")).toBeInTheDocument();
+    expect(within(rows[2]).getByText("lead")).toBeInTheDocument();
+    expect(within(rows[2]).getByRole("button", { name: "Sign in as lead-1" })).toBeInTheDocument();
   });
 
   it("accepts a pasted token", async () => {
@@ -47,58 +69,123 @@ describe("sign-in", () => {
 
 describe("queue", () => {
   it("lists cases with their fields", async () => {
-    stub(() => json({ cases: [kase, { ...kase, id: "c2", rule: "velocity_burst", score: 60, assignee: "analyst-2" }] }));
+    stub(() => json({ cases: [kase, { ...kase, id: "c2", rule: "velocity_burst", score: 60, assignee: "analyst-2", status: "in_review" }] }));
     render(<App />);
-    const rows = await screen.findAllByRole("row");
+    await screen.findByRole("link", { name: "card testing" });
+    const rows = screen.getAllByRole("row");
     expect(rows).toHaveLength(3);
     const first = within(rows[1]);
-    expect(first.getByText("card testing")).toBeInTheDocument();
+    expect(first.getByRole("link", { name: "card testing" })).toBeInTheDocument();
     expect(first.getByText("80")).toBeInTheDocument();
+    expect(first.getByText("High severity")).toBeInTheDocument();
     expect(first.getByText("open")).toBeInTheDocument();
     expect(first.getByText("unassigned")).toBeInTheDocument();
-    expect(first.getByText("acct-9")).toBeInTheDocument();
-    expect(within(rows[2]).getByText("analyst-2")).toBeInTheDocument();
+    expect(first.getByText("acct-9")).toHaveAttribute("title", "acct-9");
+    const second = within(rows[2]);
+    expect(second.getByText("60")).toBeInTheDocument();
+    expect(second.getByText("Low severity")).toBeInTheDocument();
+    expect(second.getByText("in review")).toBeInTheDocument();
+    expect(second.getByText("analyst-2")).toBeInTheDocument();
   });
 
-  it("changes the request when filters change", async () => {
+  it("keeps the order the server sent, whatever the scores", async () => {
+    stub(() =>
+      json({
+        cases: [
+          { ...kase, id: "c1", account_id: "acct-low", score: 60 },
+          { ...kase, id: "c2", account_id: "acct-high", score: 95 },
+          { ...kase, id: "c3", account_id: "acct-mid", score: 75 },
+        ],
+      }),
+    );
+    render(<App />);
+    await screen.findByText("acct-low");
+    const accounts = screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[4].textContent);
+    expect(accounts).toEqual(["acct-low", "acct-high", "acct-mid"]);
+  });
+
+  it("changes the request when filters change, always sending the status", async () => {
     stub(() => json({ cases: [kase] }));
     render(<App />);
-    await screen.findByRole("table");
+    await screen.findByRole("link", { name: "card testing" });
     expect(requested().at(-1)!.search).toBe("?status=open");
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("aria-pressed", "true");
 
-    await userEvent.selectOptions(screen.getByLabelText("Status"), "closed");
+    await userEvent.click(screen.getByRole("button", { name: "Closed" }));
     await waitFor(() => expect(requested().at(-1)!.searchParams.get("status")).toBe("closed"));
+    expect(screen.getByRole("button", { name: "Closed" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("aria-pressed", "false");
 
-    await userEvent.selectOptions(screen.getByLabelText("Rule"), "device_sharing");
+    await userEvent.click(screen.getByRole("button", { name: "device sharing" }));
     await waitFor(() => expect(requested().at(-1)!.searchParams.get("rule")).toBe("device_sharing"));
 
-    await userEvent.selectOptions(screen.getByLabelText("Assignee"), "unassigned");
+    await userEvent.click(screen.getByRole("button", { name: "Unassigned" }));
     await waitFor(() => expect(requested().at(-1)!.searchParams.get("assignee")).toBe("unassigned"));
 
-    await userEvent.selectOptions(screen.getByLabelText("Status"), "All");
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    await waitFor(() => expect(requested().at(-1)!.searchParams.get("assignee")).toBe("analyst-2"));
+    expect(screen.getByRole("button", { name: "Unassigned" })).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "All" }));
     await waitFor(() => {
       const last = requested().at(-1)!;
       expect(last.searchParams.get("status")).toBe("");
       expect(last.searchParams.get("rule")).toBe("device_sharing");
+      expect(last.searchParams.get("assignee")).toBe("analyst-2");
     });
+
+    // Pressing a pressed chip clears that filter; the status is still sent.
+    await userEvent.click(screen.getByRole("button", { name: "device sharing" }));
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    await waitFor(() => expect(requested().at(-1)!.search).toBe("?status="));
   });
 
-  it("shows an empty state", async () => {
+  it("says which filters excluded the cases, for each filter", async () => {
     stub(() => json({ cases: [] }));
     render(<App />);
     expect(await screen.findByText("No cases match these filters.")).toBeInTheDocument();
+    expect(screen.getByText("Filtered by status open.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "velocity burst" }));
+    expect(await screen.findByText("Filtered by status open, rule velocity burst.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    expect(await screen.findByText("Filtered by status open, rule velocity burst, assignee analyst-2.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "In review" }));
+    expect(await screen.findByText(/^Filtered by status in review, rule velocity burst/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "velocity burst" }));
+    await userEvent.click(screen.getByRole("button", { name: "analyst-2" }));
+    await userEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(await screen.findByText("The queue is clear.")).toBeInTheDocument();
+    expect(screen.getByText("No filters are set.")).toBeInTheDocument();
+    expect(screen.queryByText("No cases match these filters.")).toBeNull();
   });
 
-  it("shows an error", async () => {
+  it("shows an error, with the table and filters still in place", async () => {
     stub(() => json({ error: "internal error" }, 500));
     render(<App />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load cases: internal error");
+    expect(screen.getByRole("columnheader", { name: "Score" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
   });
 
-  it("shows loading before the response arrives", () => {
+  it("shows skeleton rows and announces loading before the response arrives", async () => {
     stub(() => new Promise<Response>(() => {}) as unknown as Response);
     render(<App />);
     expect(screen.getByRole("status")).toHaveTextContent("Loading cases");
+    expect(screen.getByRole("table")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("columnheader", { name: "Score" })).toBeInTheDocument();
+    expect(document.querySelectorAll(".row-skeleton")).toHaveLength(8);
+  });
+
+  it("shows the exact time on hover and a relative age", async () => {
+    stub(() => json({ cases: [{ ...kase, created_at: new Date(Date.now() - 4 * 60_000 - 5_000).toISOString() }] }));
+    render(<App />);
+    const age = await screen.findByText(/min ago/);
+    expect(age).toHaveTextContent(/^[34] min ago$/);
+    expect(age.closest("time")).toHaveAttribute("title", new Date(age.closest("time")!.getAttribute("datetime")!).toLocaleString());
   });
 });
 
@@ -127,7 +214,10 @@ describe("case detail", () => {
             { event_id: "e1", amount_minor: 150, currency: "USD", device_id: "dev-a", occurred_at: "2026-01-02T09:59:00Z", ingested_at: "2026-01-02T09:59:00Z" },
           ],
           devices: [{ device_id: "dev-a", first_seen: "2026-01-02T09:59:00Z", last_seen: "2026-01-02T09:59:00Z" }],
-          linked_accounts: [{ account_id: "acct-linked", shared_devices: ["dev-a", "dev-b"] }],
+          linked_accounts: [
+            { account_id: "acct-linked", shared_devices: ["dev-a", "dev-b"] },
+            { account_id: "acct-other", shared_devices: ["dev-c"] },
+          ],
         });
       case "/v1/cases/c1/recommendation":
         return json({
@@ -172,17 +262,25 @@ describe("case detail", () => {
       "AI recommendation (advice only)",
     ]);
     expect(screen.getByText("Looks like testing")).toBeInTheDocument();
-    // Details: fields separated by semicolons, lists as comma-separated values.
-    expect(items[1]).toHaveTextContent("rule: card_testing; score: 80");
-    expect(items[4]).toHaveTextContent('verdict: fraud; evidence ids: c1, e1; note: {"a":1}');
+    // Details: labelled pairs; a list of identifiers has one copyable value each; a nested value is JSON.
+    expect(pairsOf(items[1])).toEqual({ rule: "card_testing", score: "80" });
+    expect(pairsOf(items[4])).toEqual({ verdict: "fraud", "evidence ids": "c1e1", note: '{"a":1}' });
+    expect(within(items[4]).getByRole("button", { name: "Copy c1" })).toBeInTheDocument();
+    expect(within(items[4]).getByRole("button", { name: "Copy e1" })).toBeInTheDocument();
 
     // Account context.
-    expect(screen.getByText(/status:/)).toHaveTextContent("status: active");
-    expect(screen.getByText("$1.50")).toBeInTheDocument();
-    expect(screen.getByText("dev-a")).toBeInTheDocument();
+    const accountSection = screen.getByRole("heading", { name: "Account" }).closest("section")!;
+    expect((await within(accountSection).findByText("Account status", { selector: "dt" })).nextElementSibling).toHaveTextContent("active");
+    const payment = within(accountSection).getByText("$1.50").closest("tr")!;
+    expect(within(payment).getByText("dev-a")).toBeInTheDocument();
 
     // Linked accounts and their shared devices.
-    expect(screen.getByText(/acct-linked/)).toHaveTextContent("acct-linked, shared devices: dev-a, dev-b");
+    const linkedItems = within(within(accountSection).getByRole("list")).getAllByRole("listitem");
+    expect(linkedItems.map(idsOf)).toEqual([
+      { buttons: ["Copy acct-linked", "Copy dev-a", "Copy dev-b"], codes: ["acct-linked", "dev-a", "dev-b"] },
+      { buttons: ["Copy acct-other", "Copy dev-c"], codes: ["acct-other", "dev-c"] },
+    ]);
+    for (const li of linkedItems) expect(li).toHaveTextContent("Shared devices");
 
     // The agent's recommendation, labelled as advice, with its evidence and provenance.
     const advice = screen.getByRole("heading", { name: "Recommendation" }).closest("section")!;
@@ -190,11 +288,17 @@ describe("case detail", () => {
     expect(within(advice).getByText("Likely fraud")).toBeInTheDocument();
     expect(within(advice).getByText(/confidence 80%/)).toBeInTheDocument();
     expect(within(advice).getByText("A run of small payments looks like card testing.")).toBeInTheDocument();
-    expect(within(advice).getByText("c1, e1")).toBeInTheDocument();
+    // The evidence cited, exactly: e1 names a payment on the page (a button), c1 nothing (plain text).
+    const cited = within(advice).getByRole("group", { name: "Evidence cited" });
+    expect(await within(cited).findByRole("button", { name: "Show e1 in recent payments" })).toBeInTheDocument();
+    expect(cited.textContent).toBe("c1e1");
+    expect(within(cited).getByText("c1").closest("button")).toBeNull();
     expect(within(advice).getByText(/Model stub-triage-1, prompt triage-v1/)).toBeInTheDocument();
 
     // Actions, read only.
-    expect(await screen.findByText(/freeze \(requested\)/)).toBeInTheDocument();
+    const actions = screen.getByRole("heading", { name: "Actions" }).closest("section")!;
+    expect(await within(actions).findByText("requested")).toBeInTheDocument();
+    expect(within(actions).getByText("freeze")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /approve|reject|reassign/i })).toBeNull();
 
     // All requests carried the token and were reads.
@@ -277,5 +381,166 @@ describe("case detail", () => {
     window.location.hash = "#/cases/c1";
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+});
+
+describe("shell", () => {
+  const empty: Handler = () => json({ cases: [] });
+  // Enough of every endpoint for the queue, a case and approvals to render.
+  const shellBackend: Handler = (url) => {
+    switch (url.pathname) {
+      case "/v1/cases/c1":
+        return json(kase);
+      case "/v1/cases/c1/events":
+        return json({ events: [] });
+      case "/v1/cases/c1/account":
+        return json({ account_id: "acct-9", status: "active", payments: [], devices: [], linked_accounts: [] });
+      case "/v1/cases/c1/actions":
+      case "/v1/actions":
+        return json({ actions: [] });
+      default:
+        return json({ cases: [] });
+    }
+  };
+
+  it("shows the rail and the top strip on the queue, a case and approvals", async () => {
+    stub(shellBackend);
+    session.me = USERS.lead;
+    render(<App />);
+    for (const hash of ["#/", "#/cases/c1", "#/approvals"]) {
+      window.location.hash = hash;
+      expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Queue" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /Test Lead One/ })).toBeInTheDocument();
+      expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    }
+  });
+
+  it("marks the active location with aria-current, and Queue stays active on a case", async () => {
+    stub(shellBackend);
+    session.me = USERS.lead;
+    render(<App />);
+    const queue = await screen.findByRole("link", { name: "Queue" });
+    expect(queue).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Approvals" })).not.toHaveAttribute("aria-current");
+    window.location.hash = "#/cases/c1";
+    await screen.findByRole("heading", { name: "Case" });
+    expect(screen.getByRole("link", { name: "Queue" })).toHaveAttribute("aria-current", "page");
+    window.location.hash = "#/approvals";
+    await waitFor(() => expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("aria-current", "page"));
+    expect(screen.getByRole("link", { name: "Queue" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("hides the Approvals link from analysts", async () => {
+    stub(empty);
+    render(<App />);
+    await screen.findByRole("button", { name: /Test Analyst One/ });
+    expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull();
+  });
+
+  it("opens the identity menu by keyboard, shows name and role, and closes on Escape", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("group", { name: "Account" });
+    expect(within(menu).getByText("Test Analyst One")).toBeInTheDocument();
+    expect(within(menu).getByText("analyst")).toBeInTheDocument();
+    expect(within(menu).getByText("analyst-1")).toBeInTheDocument();
+    expect(within(menu).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  });
+
+  it("returns focus to the menu button on Escape from inside the menu", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+  });
+
+  it("closes the identity menu on a click outside it", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    await userEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(document.body);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes the identity menu when focus leaves it", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    trigger.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveFocus();
+    await userEvent.tab();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps the identity menu open when the pointer goes down on its own text", async () => {
+    stub(empty);
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: /Test Analyst One/ });
+    await userEvent.click(trigger);
+    const menu = screen.getByRole("group", { name: "Account" });
+    await userEvent.pointer({ keys: "[MouseLeft>]", target: within(menu).getByText("Test Analyst One") });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+
+  it("still offers Sign out when the account lookup fails", async () => {
+    stub(empty);
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      return Promise.resolve(url.pathname === "/v1/me" ? json({ error: "boom" }, 500) : empty(url));
+    });
+    render(<App />);
+    expect(await screen.findByText("Could not load your account: boom")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Account" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(sessionStorage.getItem("casefile.dev-token")).toBeNull();
+  });
+
+  it("signs out: clears the token and returns to sign-in", async () => {
+    stub(empty);
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Test Analyst One/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(sessionStorage.getItem("casefile.dev-token")).toBeNull();
+  });
+
+  it("keeps the theme toggle in the rail, switching and remembering the theme", async () => {
+    stub(empty);
+    render(<App />);
+    await screen.findByRole("button", { name: /Test Analyst One/ });
+    await userEvent.click(within(screen.getByRole("group", { name: "Theme" })).getByRole("button", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(localStorage.getItem("casefile.theme")).toBe("dark");
+    localStorage.removeItem("casefile.theme");
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("labels the development sign-in strip", async () => {
+    stub(empty);
+    render(<App />);
+    expect(await screen.findByText("Development sign-in")).toBeInTheDocument();
   });
 });
