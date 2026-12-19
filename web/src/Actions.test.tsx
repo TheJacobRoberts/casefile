@@ -108,7 +108,7 @@ async function openCase(as: "analyst" | "lead" = "analyst", init: Parameters<typ
   window.location.hash = "#/cases/c1";
   render(<App />);
   await screen.findByRole("heading", { name: "Case" });
-  await screen.findByText(/status:/); // account section loaded
+  await screen.findByRole("button", { name: "Copy acct-9" }); // account section loaded
   return b;
 }
 
@@ -252,7 +252,10 @@ describe("mutations", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Request freeze" }));
     await userEvent.click(await screen.findByRole("button", { name: "Send freeze request" }));
     await waitFor(() => expect(writes()).toEqual([{ call: "POST /v1/cases/c1/actions", body: { kind: "freeze" } }]));
-    expect(await screen.findByText(/freeze \(requested\)/)).toBeInTheDocument();
+    const history = (await screen.findByRole("heading", { name: "Actions" })).closest("section")!;
+    const item = await within(history).findByRole("listitem");
+    expect(item).toHaveTextContent("freezerequested");
+    expect(item).toHaveTextContent("requested by analyst-1");
     expect(await screen.findByText(/freeze request is already waiting/)).toBeInTheDocument();
   });
 

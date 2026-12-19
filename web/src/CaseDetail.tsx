@@ -1,8 +1,10 @@
 import { CaseControls } from "./CaseControls";
 import { useEffect, useRef, useState } from "react";
 import { useMe } from "./me";
-import { formatAmount, formatTime, ruleLabel, statusLabel } from "./format";
-import { paymentAnchor, resolveEvidence } from "./evidence";
+import { ruleLabel, statusLabel } from "./format";
+import { resolveEvidence } from "./evidence";
+import { AccountPanel } from "./AccountPanel";
+import { ActionHistory } from "./ActionHistory";
 import { Recommendation as AdviceBox } from "./Recommendation";
 import { Timeline } from "./Timeline";
 import type { AccountContext, Case, CaseAction, CaseEvent, Recommendation } from "./types";
@@ -21,24 +23,20 @@ function Section<T>({
   isEmpty,
   emptyText,
   loading,
-  ledger,
   children,
 }: {
   title: string;
   remote: Remote<T>;
   isEmpty: (data: T) => boolean;
   emptyText: string;
-  // Replaces the "Loading…" line, e.g. with a skeleton shaped like the content.
-  loading?: React.ReactNode;
-  // Draws the empty and error states as designed boxes (the timeline and the
-  // recommendation); the other sections keep plain lines until they are restyled.
-  ledger?: boolean;
+  // Shown while loading: a skeleton shaped like the content.
+  loading: React.ReactNode;
   children: (data: T) => React.ReactNode;
 }) {
   return (
-    <section className={ledger ? "section-ledger" : undefined}>
+    <section className="section-ledger">
       <h3>{title}</h3>
-      {remote.state === "loading" && (loading ?? <p role="status">Loading {title.toLowerCase()}…</p>)}
+      {remote.state === "loading" && loading}
       {remote.state === "error" && (
         <p role="alert" className="section-error">
           Could not load {title.toLowerCase()}: {remote.message}
@@ -78,6 +76,8 @@ export function CaseDetail({
   const recommendation = useApi<{ recommendation: Recommendation | null }>(`${base}/recommendation`, reload);
   // The DOM id of the payment or event an evidence chip jumped to; cleared when focus leaves it.
   const [highlight, setHighlight] = useState<string | null>(null);
+  // The last copy outcome, spoken through the page's one status line.
+  const [note, setNote] = useState("");
   const jump = (anchor: string) => {
     const el = document.getElementById(anchor);
     if (!el) return;
@@ -165,118 +165,72 @@ export function CaseDetail({
         />
       )}
 
-      <Section
-        title="Recommendation"
-        remote={recommendation}
-        isEmpty={(d) => !d.recommendation}
-        emptyText="No AI recommendation yet."
-        loading={
-          <div className="advice">
-            <Skeleton lines={6} label="Loading recommendation…" />
-          </div>
-        }
-        ledger
-      >
-        {(d) => (
-          <AdviceBox
-            advice={d.recommendation as Recommendation}
-            resolve={(evidenceId) =>
-              resolveEvidence(
-                evidenceId,
-                events.state === "ok" ? events.data.events : undefined,
-                account.state === "ok" ? account.data.payments : undefined,
-              )
+      <div className="case-cols">
+        <div className="case-col">
+          <Section
+            title="Recommendation"
+            remote={recommendation}
+            isEmpty={(d) => !d.recommendation}
+            emptyText="No AI recommendation yet."
+            loading={
+              <div className="advice">
+                <Skeleton lines={6} label="Loading recommendation…" />
+              </div>
             }
-            onJump={jump}
-          />
-        )}
-      </Section>
-
-      <Section
-        title="Timeline"
-        remote={events}
-        isEmpty={(d) => d.events.length === 0}
-        emptyText="No events yet."
-        loading={<Skeleton lines={5} label="Loading timeline…" />}
-        ledger
-      >
-        {(d) => <Timeline events={d.events} highlight={highlight} onBlurItem={clearHighlight} />}
-      </Section>
-
-      <Section
-        title="Account"
-        remote={account}
-        isEmpty={() => false}
-        emptyText=""
-      >
-        {(a) => (
-          <>
-            <p>
-              Account {a.account_id}, status: <strong>{a.status}</strong>
-            </p>
-            <h4>Recent payments</h4>
-            {a.payments.length === 0 ? (
-              <p>No payments recorded.</p>
-            ) : (
-              <table className="payments-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Time</th>
-                    <th scope="col">Amount</th>
-                    <th scope="col">Device</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {a.payments.map((p) => (
-                    <tr
-                      key={p.event_id}
-                      id={paymentAnchor(p.event_id)}
-                      tabIndex={-1}
-                      data-hit={highlight === paymentAnchor(p.event_id) ? "true" : undefined}
-                      onBlur={() => clearHighlight(paymentAnchor(p.event_id))}
-                    >
-                      <td>{formatTime(p.occurred_at)}</td>
-                      <td>{formatAmount(p.amount_minor, p.currency)}</td>
-                      <td>{p.device_id ?? "none"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          >
+            {(d) => (
+              <AdviceBox
+                advice={d.recommendation as Recommendation}
+                resolve={(evidenceId) =>
+                  resolveEvidence(
+                    evidenceId,
+                    events.state === "ok" ? events.data.events : undefined,
+                    account.state === "ok" ? account.data.payments : undefined,
+                  )
+                }
+                onJump={jump}
+              />
             )}
-            <h4>Linked accounts</h4>
-            {a.linked_accounts.length === 0 ? (
-              <p>No linked accounts.</p>
-            ) : (
-              <ul>
-                {a.linked_accounts.map((l) => (
-                  <li key={l.account_id}>
-                    {l.account_id}, shared devices: {l.shared_devices.join(", ")}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </Section>
+          </Section>
 
-      <Section
-        title="Actions"
-        remote={actions}
-        isEmpty={(d) => d.actions.length === 0}
-        emptyText="No actions on this case."
-      >
-        {(d) => (
-          <ul>
-            {d.actions.map((a) => (
-              <li key={a.id}>
-                {a.kind} ({a.state}), requested by {a.requested_by} {formatTime(a.requested_at)}
-                {a.decided_by ? `, decided by ${a.decided_by}` : ""}
-                {a.decision_reason ? `: ${a.decision_reason}` : ""}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+          <Section
+            title="Timeline"
+            remote={events}
+            isEmpty={(d) => d.events.length === 0}
+            emptyText="No events yet."
+            loading={<Skeleton lines={5} label="Loading timeline…" />}
+          >
+            {(d) => <Timeline events={d.events} highlight={highlight} onBlurItem={clearHighlight} announce={setNote} />}
+          </Section>
+        </div>
+
+        <div className="case-col">
+          <Section
+            title="Account"
+            remote={account}
+            isEmpty={() => false}
+            emptyText=""
+            loading={<Skeleton lines={6} label="Loading account…" />}
+          >
+            {(a) => <AccountPanel account={a} highlight={highlight} onBlurRow={clearHighlight} announce={setNote} />}
+          </Section>
+
+          <Section
+            title="Actions"
+            remote={actions}
+            isEmpty={(d) => d.actions.length === 0}
+            emptyText="No actions on this case."
+            loading={<Skeleton lines={3} label="Loading actions…" />}
+          >
+            {(d) => <ActionHistory actions={d.actions} />}
+          </Section>
+        </div>
+      </div>
+
+      {/* One status line for every copy button on the page. */}
+      <p role="status" className="sr-only">
+        {note}
+      </p>
     </article>
   );
 }

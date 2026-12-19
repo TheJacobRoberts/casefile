@@ -108,7 +108,31 @@ main:has(> .split) { max-width: none; }
 ul.plain { list-style: none; padding: 0; }
 ul.plain li { margin-bottom: var(--space-2); }
 
-/* Timeline and recommendation (ledger sections) */
+/* Case page columns: timeline and recommendation, then account and actions. They sit
+   side by side once each column can be --width-case-col wide, one under the other otherwise. */
+.case-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--width-case-col)), 1fr)); gap: 0 var(--space-6); align-items: start; }
+.case-col { min-width: 0; }
+.case-col h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--text-14); }
+.case-col h4 { margin: var(--space-3) 0 var(--space-1); font-size: var(--text-12); font-weight: var(--weight-strong); color: var(--ink-muted); text-transform: uppercase; letter-spacing: var(--tracking-label); }
+
+/* Account context and action history */
+.account-head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin: 0; }
+.account-head dt { color: var(--ink-muted); font-size: var(--text-12); }
+.account-head dd { margin: 0; min-height: var(--control-height); display: flex; align-items: center; }
+.payments-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-13); }
+.payments-table th { padding: var(--space-1) var(--space-2); text-align: left; font-weight: var(--weight-medium); color: var(--ink-muted); border-bottom: var(--border) solid var(--hairline-strong); }
+.payments-table td { padding: var(--space-1) var(--space-2); vertical-align: middle; overflow-wrap: anywhere; border-bottom: var(--border) solid var(--hairline); }
+.payments-table time { white-space: nowrap; }
+.payments-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.linked, .actions { list-style: none; margin: 0; padding: 0; }
+.linked li, .actions li { padding: var(--space-2) 0; border-bottom: var(--border) solid var(--hairline); }
+.linked-devices { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-13); }
+.act-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+.act-head time { margin-left: auto; color: var(--ink-muted); font-size: var(--text-13); }
+.act-who { margin: 0; color: var(--ink-muted); font-size: var(--text-13); overflow-wrap: anywhere; }
+.act-reason { margin: var(--space-1) 0 0; padding-left: var(--space-2); border-left: var(--border) solid var(--hairline-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* Case page sections: skeletons, empty and error boxes, timeline, recommendation */
 .section-ledger .skeleton-group { gap: var(--space-3); }
 .section-ledger .skeleton:nth-child(odd) { width: 70%; }
 .section-ledger .section-empty, .section-ledger .section-error { margin: 0; padding: var(--space-3); border: var(--border) dashed var(--hairline-strong); border-radius: var(--radius-panel); }

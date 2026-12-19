@@ -290,13 +290,13 @@ describe("two pages (narrow)", () => {
     window.location.hash = "#/cases/c1";
     stub(backend());
     render(<App />);
-    expect(await screen.findByText(/Account acct-1/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copy acct-1" })).toBeInTheDocument();
     const heading = screen.getByRole("heading", { name: "Case" });
     await waitFor(() => expect(heading).toHaveFocus());
     heading.blur();
 
     window.location.hash = "#/cases/c2";
-    expect(await screen.findByText(/Account acct-2/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copy acct-2" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Case" })).toHaveFocus();
   });
 });
@@ -311,7 +311,7 @@ describe("master-detail (wide)", () => {
 
     await userEvent.click(link("device sharing"));
     expect(await screen.findByRole("heading", { name: "Case" })).toBeInTheDocument();
-    expect(await screen.findByText(/Account acct-2/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copy acct-2" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Case queue" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Back to queue" })).toBeNull();
     expect(screen.queryByText(/Select a case to read it here/)).toBeNull();
@@ -323,8 +323,8 @@ describe("master-detail (wide)", () => {
     // j then Enter swaps the case without losing the queue.
     await userEvent.keyboard("j{Enter}");
     await waitFor(() => expect(link("velocity burst").closest("tr")).toHaveAttribute("aria-current", "true"));
-    expect(await screen.findByText(/Account acct-3/)).toBeInTheDocument();
-    expect(screen.queryByText(/Account acct-2/)).toBeNull();
+    expect(await screen.findByRole("button", { name: "Copy acct-3" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy acct-2" })).toBeNull();
   });
 
   it("refreshes the queue after a change made on the case beside it", async () => {
@@ -371,7 +371,7 @@ describe("master-detail (wide)", () => {
     await userEvent.type(await screen.findByLabelText(/Comment/), "half written note");
     link("card testing").focus();
     await userEvent.keyboard("j{Enter}");
-    expect(await screen.findByText(/Account acct-2/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copy acct-2" })).toBeInTheDocument();
     expect(await screen.findByLabelText(/Comment/)).toHaveValue("");
   });
 
@@ -380,7 +380,7 @@ describe("master-detail (wide)", () => {
     window.location.hash = "#/cases/c3";
     stub(backend());
     render(<App />);
-    expect(await screen.findByText(/Account acct-3/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copy acct-3" })).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "velocity burst" })).toBeInTheDocument();
   });
 });

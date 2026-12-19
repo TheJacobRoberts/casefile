@@ -1,9 +1,7 @@
-import { Check, Copy } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { formatTime } from "./format";
 import { eventAnchor } from "./evidence";
 import type { CaseEvent } from "./types";
-import { Icon } from "./ui/Icon";
+import { CopyValue } from "./CopyValue";
 
 const EVENT_LABELS: Record<string, string> = {
   created: "Case opened",
@@ -54,57 +52,6 @@ function isIdValue(v: unknown): v is string | number {
   return typeof v === "string" || typeof v === "number";
 }
 
-const NOTE_MS = 2000;
-
-type CopyState = "idle" | "copied" | "failed";
-
-// A mono identifier with a button that copies it. If the browser refuses the
-// write (no clipboard API, not a secure context, permission denied) the text is
-// selected instead and the note says so; "Copied" is shown only after a write
-// that succeeded.
-function CopyValue({ value, announce }: { value: string; announce: (msg: string) => void }) {
-  const [state, setState] = useState<CopyState>("idle");
-  const text = useRef<HTMLElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  async function copy() {
-    let next: CopyState = "copied";
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      next = "failed";
-      const sel = window.getSelection();
-      if (sel && text.current) {
-        const range = document.createRange();
-        range.selectNodeContents(text.current);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-    }
-    setState(next);
-    announce(next === "copied" ? `Copied ${value}` : `Could not copy ${value}; it is selected, press Ctrl or Command C`);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setState("idle"), NOTE_MS);
-  }
-
-  return (
-    <span className="idval">
-      <code ref={text} className="mono">
-        {value}
-      </code>
-      <button type="button" className="copy" aria-label={`Copy ${value}`} onClick={copy}>
-        <Icon icon={state === "copied" ? Check : Copy} />
-      </button>
-      {state !== "idle" && (
-        <span className="copy-note" aria-hidden="true">
-          {state === "copied" ? "Copied" : "Copy failed, text selected"}
-        </span>
-      )}
-    </span>
-  );
-}
-
 function Pair({ name, value, announce }: { name: string; value: unknown; announce: (msg: string) => void }) {
   let body: React.ReactNode;
   if (isIdKey(name) && isIdValue(value)) {
@@ -153,44 +100,41 @@ export function Timeline({
   events,
   highlight,
   onBlurItem,
+  announce,
 }: {
   events: CaseEvent[];
   highlight: string | null;
   onBlurItem: (anchor: string) => void;
+  // Says a copy outcome through the page's one status line.
+  announce: (msg: string) => void;
 }) {
-  const [note, setNote] = useState("");
   return (
-    <>
-      <ol className="timeline" role="list">
-        {events.map((e) => {
-          const kind = actorKind(e.actor);
-          const anchor = eventAnchor(e.id);
-          return (
-            <li
-              key={e.id}
-              id={anchor}
-              tabIndex={-1}
-              data-hit={highlight === anchor ? "true" : undefined}
-              onBlur={(ev) => {
-                if (!ev.currentTarget.contains(ev.relatedTarget)) onBlurItem(anchor);
-              }}
-            >
-              <span className="tl-node" data-kind={kind} aria-hidden="true" />
-              <div className="tl-head">
-                <strong>{eventLabel(e.type)}</strong>
-                <span className="tl-actor">
-                  by <span className="mono">{e.actor}</span> <span className="tl-kind">{`(${kind})`}</span>
-                </span>
-                <time dateTime={e.at}>{formatTime(e.at)}</time>
-              </div>
-              <Payload payload={e.payload} announce={setNote} />
-            </li>
-          );
-        })}
-      </ol>
-      <p role="status" className="sr-only">
-        {note}
-      </p>
-    </>
+    <ol className="timeline" role="list">
+      {events.map((e) => {
+        const kind = actorKind(e.actor);
+        const anchor = eventAnchor(e.id);
+        return (
+          <li
+            key={e.id}
+            id={anchor}
+            tabIndex={-1}
+            data-hit={highlight === anchor ? "true" : undefined}
+            onBlur={(ev) => {
+              if (!ev.currentTarget.contains(ev.relatedTarget)) onBlurItem(anchor);
+            }}
+          >
+            <span className="tl-node" data-kind={kind} aria-hidden="true" />
+            <div className="tl-head">
+              <strong>{eventLabel(e.type)}</strong>
+              <span className="tl-actor">
+                by <span className="mono">{e.actor}</span> <span className="tl-kind">{`(${kind})`}</span>
+              </span>
+              <time dateTime={e.at}>{formatTime(e.at)}</time>
+            </div>
+            <Payload payload={e.payload} announce={announce} />
+          </li>
+        );
+      })}
+    </ol>
   );
 }

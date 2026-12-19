@@ -12,6 +12,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+// The copy buttons and the identifiers of a linked-account item, in document order.
+function idsOf(li: HTMLElement) {
+  return {
+    buttons: within(li).getAllByRole("button").map((b) => b.getAttribute("aria-label")),
+    codes: [...li.querySelectorAll("code")].map((c) => c.textContent),
+  };
+}
+
+
 describe("sign-in", () => {
   it("shows sign-in without a token and sends the chosen dev token", async () => {
     setToken(null);
@@ -205,7 +214,10 @@ describe("case detail", () => {
             { event_id: "e1", amount_minor: 150, currency: "USD", device_id: "dev-a", occurred_at: "2026-01-02T09:59:00Z", ingested_at: "2026-01-02T09:59:00Z" },
           ],
           devices: [{ device_id: "dev-a", first_seen: "2026-01-02T09:59:00Z", last_seen: "2026-01-02T09:59:00Z" }],
-          linked_accounts: [{ account_id: "acct-linked", shared_devices: ["dev-a", "dev-b"] }],
+          linked_accounts: [
+            { account_id: "acct-linked", shared_devices: ["dev-a", "dev-b"] },
+            { account_id: "acct-other", shared_devices: ["dev-c"] },
+          ],
         });
       case "/v1/cases/c1/recommendation":
         return json({
@@ -257,12 +269,18 @@ describe("case detail", () => {
     expect(within(items[4]).getByRole("button", { name: "Copy e1" })).toBeInTheDocument();
 
     // Account context.
-    expect(screen.getByText(/status:/)).toHaveTextContent("status: active");
-    expect(screen.getByText("$1.50")).toBeInTheDocument();
-    expect(screen.getByText("dev-a")).toBeInTheDocument();
+    const accountSection = screen.getByRole("heading", { name: "Account" }).closest("section")!;
+    expect((await within(accountSection).findByText("Account status", { selector: "dt" })).nextElementSibling).toHaveTextContent("active");
+    const payment = within(accountSection).getByText("$1.50").closest("tr")!;
+    expect(within(payment).getByText("dev-a")).toBeInTheDocument();
 
     // Linked accounts and their shared devices.
-    expect(screen.getByText(/acct-linked/)).toHaveTextContent("acct-linked, shared devices: dev-a, dev-b");
+    const linkedItems = within(within(accountSection).getByRole("list")).getAllByRole("listitem");
+    expect(linkedItems.map(idsOf)).toEqual([
+      { buttons: ["Copy acct-linked", "Copy dev-a", "Copy dev-b"], codes: ["acct-linked", "dev-a", "dev-b"] },
+      { buttons: ["Copy acct-other", "Copy dev-c"], codes: ["acct-other", "dev-c"] },
+    ]);
+    for (const li of linkedItems) expect(li).toHaveTextContent("Shared devices");
 
     // The agent's recommendation, labelled as advice, with its evidence and provenance.
     const advice = screen.getByRole("heading", { name: "Recommendation" }).closest("section")!;
@@ -278,7 +296,9 @@ describe("case detail", () => {
     expect(within(advice).getByText(/Model stub-triage-1, prompt triage-v1/)).toBeInTheDocument();
 
     // Actions, read only.
-    expect(await screen.findByText(/freeze \(requested\)/)).toBeInTheDocument();
+    const actions = screen.getByRole("heading", { name: "Actions" }).closest("section")!;
+    expect(await within(actions).findByText("requested")).toBeInTheDocument();
+    expect(within(actions).getByText("freeze")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /approve|reject|reassign/i })).toBeNull();
 
     // All requests carried the token and were reads.
