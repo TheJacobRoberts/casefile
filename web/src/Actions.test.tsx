@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -703,10 +703,11 @@ describe("approvals page", () => {
   it("is reachable from the navigation and lists pending actions with case links", async () => {
     await openApprovals("lead");
     expect(await screen.findByRole("heading", { name: "Approvals" })).toBeInTheDocument();
-    expect(requested().at(-1)!.search).toBe("?state=requested");
     const items = await screen.findAllByRole("listitem");
+    // Exactly one list request, with the state filter (each row also reads its account).
+    expect(requested().filter((u) => u.pathname === "/v1/actions").map((u) => u.search)).toEqual(["?state=requested"]);
     expect(items).toHaveLength(2);
-    expect(within(items[0]).getByText(/requested by analyst-1/)).toBeInTheDocument();
+    expect(items[0].querySelector(".appr-who")).toHaveTextContent("requested by analyst-1");
     expect(within(items[0]).getByRole("link", { name: "Open case" })).toHaveAttribute("href", "#/cases/c1");
     expect(within(items[1]).getByRole("link", { name: "Open case" })).toHaveAttribute("href", "#/cases/c2");
   });
@@ -776,11 +777,296 @@ describe("approvals page", () => {
     expect(screen.queryByRole("button", { name: /approve|reject/i })).toBeNull();
     expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull();
     expect(requested().some((u) => u.pathname === "/v1/actions")).toBe(false);
+    expect(requested()).toEqual([]); // no list, no account lookups: nothing at all
   });
 
   it("shows an empty state", async () => {
     await openApprovals("lead", []);
     expect(await screen.findByText("No pending approvals.")).toBeInTheDocument();
+  });
+});
+
+describe("approvals decision list", () => {
+  const pending = [
+    action({ id: "a1", requested_by: "analyst-1", account_id: "acct-1" }),
+    action({ id: "a2", requested_by: "analyst-1", account_id: "acct-2", kind: "unfreeze", case_id: "c2" }),
+    action({ id: "a3", requested_by: "lead-1", account_id: "acct-3", case_id: "c3" }),
+  ];
+  const listGets = () => requested().filter((u) => u.pathname === "/v1/actions").length;
+
+  async function open(init: Parameters<typeof backend>[0] = {}) {
+    session.me = USERS.lead;
+    const b = backend({ actions: structuredClone(pending), ...init });
+    stub(b.handler);
+    window.location.hash = "#/approvals";
+    render(<App />);
+    await screen.findAllByRole("listitem");
+    return b;
+  }
+  const row = (n: number) => within(screen.getAllByRole("listitem")[n]);
+  const reasonOf = (n: number) => row(n).getByRole("textbox") as HTMLInputElement;
+
+  it("shows the case, who asked, when, and the account's state as a word on every request", async () => {
+    await open({ accountStatus: "frozen" });
+    const first = row(0);
+    expect(first.getByText("freeze")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")[0].querySelector(".appr-who")).toHaveTextContent("requested by analyst-1");
+    // An identifier is mono here as on the case page.
+    expect(first.getByText("analyst-1")).toHaveClass("mono");
+    expect(first.getByRole("button", { name: "Copy acct-1" })).toBeInTheDocument();
+    expect(first.getByRole("button", { name: "Copy c1" })).toBeInTheDocument();
+    expect(first.getByRole("link", { name: "Open case" })).toHaveAttribute("href", "#/cases/c1");
+    await waitFor(() => expect(pairsOf(screen.getAllByRole("listitem")[0])["Account status"]).toBe("frozen"));
+    // c2 and c3 have no account in the fake: the lookup failing says so and does not hide the request.
+    await waitFor(() => expect(pairsOf(screen.getAllByRole("listitem")[1])["Account status"]).toBe("unavailable"));
+    expect(row(1).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+
+  it("copies an identifier through the page's status line only after the write succeeded", async () => {
+    const user = userEvent.setup(); // replaces navigator.clipboard, so first
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await open();
+    await user.click(row(0).getByRole("button", { name: "Copy acct-1" }));
+    await waitFor(() => expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Copied acct-1"));
+    expect(writeText).toHaveBeenCalledWith("acct-1");
+  });
+
+  it("names the decision buttons' group by the action and account they apply to", async () => {
+    await open();
+    const group = screen.getByRole("group", { name: "Decision for freeze on acct-1" });
+    expect(within(group).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+    // Approve and Reject differ by their words and, on a lead's own request, by presence.
+    expect(within(screen.getByRole("group", { name: "Decision for freeze on acct-3" })).queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  it("refetches the list and drops the row after a successful decision", async () => {
+    await open();
+    expect(listGets()).toBe(1);
+    await userEvent.type(reasonOf(0), "checked");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(listGets()).toBe(2));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    expect(screen.queryByLabelText("Reason for freeze on acct-1")).toBeNull();
+  });
+
+  it("after a refused decision: keeps the row, its typed reason and the list, shows the message and reads no list again", async () => {
+    const b = await open();
+    b.state.fail = { status: 409, error: "action is not pending" };
+    await userEvent.type(reasonOf(0), "my reason");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("action is not pending");
+    expect(listGets()).toBe(1); // not treated as decided: no refetch
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(reasonOf(0)).toHaveValue("my reason");
+    expect(row(0).getByRole("button", { name: "Approve" })).toBeEnabled();
+    // The alert belongs to the row that failed.
+    expect(within(screen.getAllByRole("listitem")[1]).queryByRole("alert")).toBeNull();
+  });
+
+  it("ignores a second submit before the re-render: one request, no alert, and nothing reloaded until the first settles", async () => {
+    const b = await open();
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(0), "once");
+    const approve = row(0).getByRole("button", { name: "Approve" });
+    act(() => {
+      fireEvent.click(approve);
+      fireEvent.click(approve); // no render between: only the in-flight ref can stop it
+    });
+    await waitFor(() => expect(approve).toBeDisabled());
+    expect(writes()).toHaveLength(1);
+    expect(listGets()).toBe(1); // the ignored call did not count as a decision
+    expect(screen.queryByRole("alert")).toBeNull();
+    await g.release();
+    await waitFor(() => expect(listGets()).toBe(2));
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("sends one request for a double-click on Approve and on Reject", async () => {
+    for (const verb of ["Approve", "Reject"]) {
+      cleanup();
+      vi.unstubAllGlobals();
+      const b = await open();
+      const g = gate(b as never);
+      await userEvent.type(reasonOf(0), "dbl");
+      await userEvent.dblClick(row(0).getByRole("button", { name: verb }));
+      await g.release();
+      await waitFor(() => expect(listGets()).toBe(2));
+      expect(writes()).toHaveLength(1);
+    }
+  });
+
+  it("disables every row's buttons and Refresh while any decision is in flight", async () => {
+    const b = await open();
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(0), "one");
+    await userEvent.type(reasonOf(1), "two");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(row(1).getByRole("button", { name: "Approve" })).toBeDisabled());
+    expect(row(1).getByRole("button", { name: "Reject" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    await g.release();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+  });
+
+  it("Refresh reads the list again", async () => {
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(listGets()).toBe(2));
+  });
+
+  it("moves focus to the next request's reason field when a decided row leaves, and to the heading after the last", async () => {
+    const b = await open();
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(0), "yes");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    dropFocus(); // what Chrome does to the pressed, now disabled, button
+    await g.release();
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    await waitFor(() => expect(reasonOf(0)).toHaveFocus()); // acct-2, the next one
+    b.state.gate = null;
+    // The last row: nothing after it, so the previous one gets focus.
+    await userEvent.type(reasonOf(1), "no");
+    await userEvent.click(row(1).getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(1));
+    await waitFor(() => expect(reasonOf(0)).toHaveFocus());
+    // Deciding the only row left leaves the heading.
+    await userEvent.type(reasonOf(0), "x");
+    await userEvent.click(row(0).getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText("No pending approvals.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Approvals" })).toHaveFocus());
+  });
+
+  it("moves focus to the FOLLOWING request's reason field when a middle row is decided", async () => {
+    const b = await open();
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(1), "yes");
+    await userEvent.click(row(1).getByRole("button", { name: "Approve" }));
+    dropFocus();
+    await g.release();
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    // Rows now: acct-1, acct-3. The next one after the decided acct-2 is acct-3.
+    await waitFor(() => expect(screen.getByLabelText("Reason for freeze on acct-3")).toHaveFocus());
+  });
+
+  it("reads each row's account status again on Refresh and after a decision", async () => {
+    const same = pending.map((a) => ({ ...a, case_id: "c1" }));
+    const b = await open({ actions: structuredClone(same), accountStatus: "active" });
+    const status = (n: number) => pairsOf(screen.getAllByRole("listitem")[n])["Account status"];
+    await waitFor(() => expect(status(0)).toBe("active"));
+    b.state.accountStatus = "frozen";
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(status(0)).toBe("frozen"));
+    await waitFor(() => expect(status(1)).toBe("frozen"));
+    b.state.accountStatus = "active";
+    await userEvent.type(reasonOf(0), "yes");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    await waitFor(() => expect(status(0)).toBe("active"));
+  });
+
+  it("puts focus on the heading when the decision went through but the list cannot be read again", async () => {
+    const b = await open();
+    let listFails = false;
+    stub(async (url, init) => (listFails && url.pathname === "/v1/actions" ? json({ error: "boom" }, 500) : b.handler(url, init)));
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(0), "yes");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    dropFocus();
+    listFails = true;
+    await g.release();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load pending requests: boom");
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Approvals" })).toHaveFocus());
+  });
+
+  it("does not move focus to the heading after a failed re-read when the user moved it", async () => {
+    const b = await open();
+    let listFails = false;
+    stub(async (url, init) => (listFails && url.pathname === "/v1/actions" ? json({ error: "boom" }, 500) : b.handler(url, init)));
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(0), "yes");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    const queue = screen.getByRole("link", { name: "Queue" });
+    act(() => queue.focus()); // somewhere that survives the failed re-read
+    listFails = true;
+    await g.release();
+    await screen.findByRole("alert");
+    expect(queue).toHaveFocus();
+  });
+
+  it("does not take focus from where the user moved it while the decision ran", async () => {
+    const b = await open();
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(0), "yes");
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    await userEvent.click(screen.getByRole("button", { name: "Copy c2" }));
+    const copy = screen.getByRole("button", { name: "Copy c2" });
+    expect(copy).toHaveFocus();
+    await g.release();
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Copy c2" })).toHaveFocus();
+  });
+
+  it("does not take focus either when the user moves it after the decision settled but before the refreshed list arrives", async () => {
+    const b = await open();
+    let releaseList!: () => void;
+    let listHeld: Promise<void> | null = null;
+    stub(async (url, init) => {
+      if (listHeld && url.pathname === "/v1/actions") await listHeld;
+      return b.handler(url, init);
+    });
+    await userEvent.type(reasonOf(0), "yes");
+    listHeld = new Promise<void>((r) => (releaseList = r));
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    dropFocus(); // the decision settled with focus on the page body
+    await userEvent.click(screen.getByRole("button", { name: "Copy c2" }));
+    await act(async () => releaseList());
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Copy c2" })).toHaveFocus();
+  });
+
+  it("returns focus to the pressed button after a refused decision, unless the user moved it", async () => {
+    const b = await open();
+    b.state.fail = { status: 409, error: "nope" };
+    const g = gate(b as never);
+    await userEvent.type(reasonOf(0), "yes");
+    await userEvent.click(row(0).getByRole("button", { name: "Reject" }));
+    dropFocus();
+    await g.release();
+    await screen.findByRole("alert");
+    await waitFor(() => expect(row(0).getByRole("button", { name: "Reject" })).toHaveFocus());
+    // Second round: the user moves to another row's field meanwhile.
+    const g2 = gate(b as never);
+    await userEvent.click(row(0).getByRole("button", { name: "Approve" }));
+    await userEvent.click(reasonOf(1));
+    await g2.release();
+    await waitFor(() => expect(row(0).getByRole("button", { name: "Approve" })).toBeEnabled());
+    expect(reasonOf(1)).toHaveFocus();
+  });
+
+  it("shows a skeleton while the list loads and an alert when it cannot be read", async () => {
+    session.me = USERS.lead;
+    let fail = true;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    stub(async (url) => {
+      if (url.pathname === "/v1/actions") {
+        await held;
+        return fail ? json({ error: "boom" }, 500) : json({ actions: [] });
+      }
+      return json({ error: "x" }, 404);
+    });
+    window.location.hash = "#/approvals";
+    render(<App />);
+    expect(await screen.findByRole("status", { name: "Loading approvals…" })).toBeInTheDocument();
+    await act(async () => release());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load pending requests: boom");
+    fail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("No pending approvals.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

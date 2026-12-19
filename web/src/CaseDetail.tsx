@@ -7,45 +7,16 @@ import { AccountPanel } from "./AccountPanel";
 import { ActionHistory } from "./ActionHistory";
 import { Recommendation as AdviceBox } from "./Recommendation";
 import { Timeline } from "./Timeline";
+import { Section } from "./Section";
 import type { AccountContext, Case, CaseAction, CaseEvent, Recommendation } from "./types";
 import { Badge, STATUS_TONE } from "./ui/Badge";
 import { RelativeTime } from "./ui/RelativeTime";
 import { ScoreMeter } from "./ui/ScoreMeter";
 import { Skeleton } from "./ui/Skeleton";
-import { useApi, type Remote } from "./useApi";
+import { useApi } from "./useApi";
 
 // One placeholder per field of the status line below, so the skeleton wraps like it.
 const STATUSLINE_FIELDS = ["rule", "score", "status", "assignee", "account", "opened"];
-
-function Section<T>({
-  title,
-  remote,
-  isEmpty,
-  emptyText,
-  loading,
-  children,
-}: {
-  title: string;
-  remote: Remote<T>;
-  isEmpty: (data: T) => boolean;
-  emptyText: string;
-  // Shown while loading: a skeleton shaped like the content.
-  loading: React.ReactNode;
-  children: (data: T) => React.ReactNode;
-}) {
-  return (
-    <section className="section-ledger">
-      <h3>{title}</h3>
-      {remote.state === "loading" && loading}
-      {remote.state === "error" && (
-        <p role="alert" className="section-error">
-          Could not load {title.toLowerCase()}: {remote.message}
-        </p>
-      )}
-      {remote.state === "ok" && (isEmpty(remote.data) ? <p className="section-empty">{emptyText}</p> : children(remote.data))}
-    </section>
-  );
-}
 
 export function CaseDetail({
   id,

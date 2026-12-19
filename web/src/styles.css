@@ -132,6 +132,32 @@ ul.plain li { margin-bottom: var(--space-2); }
 .act-who { margin: 0; color: var(--ink-muted); font-size: var(--text-13); overflow-wrap: anywhere; }
 .act-reason { margin: var(--space-1) 0 0; padding-left: var(--space-2); border-left: var(--border) solid var(--hairline-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
 
+/* Approvals: a decision list. Each request is a bordered row of facts, the reason
+   field and the two decision buttons. */
+/* Full width of the page (like the case page) so the skeleton, the list and the empty state share one width. */
+main:has(> .approvals) { width: 100%; }
+.approvals { max-width: var(--width-approvals); }
+.approvals h2 { margin-top: 0; }
+.approvals .section-ledger > h3 { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-14); }
+.appr-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); }
+.appr-intro .hint { margin: 0; }
+.appr-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.approval { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-3); background: var(--panel); border: var(--border) solid var(--hairline); border-radius: var(--radius-panel); }
+.appr-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.appr-kind { font-size: var(--text-16); }
+.appr-who { margin: 0; color: var(--ink-muted); font-size: var(--text-13); overflow-wrap: anywhere; }
+.appr-who time { margin-left: var(--space-2); white-space: nowrap; }
+.appr-facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin: 0; }
+.appr-facts > div { min-width: 0; }
+.appr-facts dt { color: var(--ink-muted); font-size: var(--text-12); }
+.appr-facts dd { margin: 0; min-height: var(--control-height); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
+.approval .field input { width: 100%; }
+.appr-decide { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2) var(--space-3); }
+.appr-decide .field { flex: 1 1 var(--width-case-col); min-width: 0; }
+/* Level with the input: one label line and the gap above it. */
+.appr-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: calc(var(--text-14) * var(--leading) + var(--space-1)); }
+.appr-own, .appr-error { margin: 0; overflow-wrap: anywhere; }
+
 /* Case page sections: skeletons, empty and error boxes, timeline, recommendation */
 .section-ledger .skeleton-group { gap: var(--space-3); }
 .section-ledger .skeleton:nth-child(odd) { width: 70%; }

@@ -7,7 +7,7 @@ import { Badge, type Tone } from "./ui/Badge";
 // The account's state as a badge; the word is always shown, the tone only adds
 // to it. Statuses come from internal/casework (active, frozen) and the
 // "unknown" the account endpoint reports for an account with no state yet.
-const ACCOUNT_TONE: Record<string, Tone> = { active: "low", frozen: "danger", unknown: "closed" };
+export const ACCOUNT_TONE: Record<string, Tone> = { active: "low", frozen: "danger", unknown: "closed" };
 
 // The account context of a case: its status, recent payments and linked
 // accounts. highlight is the DOM id of the payment an evidence chip just
