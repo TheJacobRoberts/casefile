@@ -22,6 +22,7 @@ export const CONTRAST_PAIRS: ReadonlyArray<readonly [fg: string, bg: string]> = 
   ["--danger-fg", "--panel"],
   ["--danger-fg", "--bg"],
   ["--ink", "--accent-wash"],
+  // Toast: ink on panel, its dismiss icon in muted ink on panel, and on the wash when hovered.
   // Timeline meta text and payload labels inside a highlighted item.
   ["--ink-muted", "--accent-wash"],
 ];

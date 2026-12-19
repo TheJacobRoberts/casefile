@@ -13,6 +13,7 @@ import { Button } from "./ui/Button";
 import { Field } from "./ui/Field";
 import { Icon } from "./ui/Icon";
 import { Skeleton } from "./ui/Skeleton";
+import { useToast } from "./ui/Toast";
 import { useApi, useSubmit, type Submitter } from "./useApi";
 
 type Verb = "approve" | "reject";
@@ -132,6 +133,7 @@ function ApprovalRow({
 export function Approvals() {
   const me = useMe();
   const submit = useSubmit();
+  const toast = useToast();
   const [reload, setReload] = useState(0);
   const [failure, setFailure] = useState<{ id: string; verb: Verb; n: number } | null>(null);
   const [note, setNote] = useState("");
@@ -180,6 +182,9 @@ export function Approvals() {
     if (result === "failed") setFailure({ id: action.id, verb, n: (failure?.n ?? 0) + 1 });
     if (result !== "ok") return;
     setFailure(null);
+    // Approving executes the action in the same transaction (casework.md), so
+    // "approved" is true as soon as the request succeeds.
+    toast(`${action.kind[0].toUpperCase()}${action.kind.slice(1)} request ${verb === "approve" ? "approved" : "rejected"}`);
     const rows = list.state === "ok" ? list.data.actions : [];
     const i = rows.findIndex((a) => a.id === action.id);
     afterDecided.current = { id: action.id, next: (rows[i + 1] ?? rows[i - 1])?.id ?? null };

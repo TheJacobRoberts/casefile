@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -90,26 +90,203 @@ describe("Dialog", () => {
 });
 
 describe("Toast", () => {
-  function Trigger() {
+  function Trigger({ message = "Assigned to you" }: { message?: string }) {
     const toast = useToast();
     return (
-      <button type="button" onClick={() => toast("Assigned to you")}>
+      <button type="button" onClick={() => toast(message)}>
         Go
       </button>
     );
   }
-
-  it("announces a confirmation and removes it after a few seconds", () => {
+  const log = () => screen.getByRole("log", { name: "Notifications" });
+  const toasts = () => log().querySelectorAll(".toast");
+  function setup(message?: string) {
     vi.useFakeTimers();
     render(
       <ToastHost>
-        <Trigger />
+        <Trigger message={message} />
       </ToastHost>,
     );
-    act(() => screen.getByRole("button", { name: "Go" }).click());
-    expect(screen.getByRole("status")).toHaveTextContent("Assigned to you");
-    act(() => void vi.advanceTimersByTime(5000));
-    expect(screen.getByRole("status")).not.toHaveTextContent("Assigned to you");
+    const go = screen.getByRole("button", { name: "Go" });
+    return { go, push: () => act(() => go.click()) };
+  }
+  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+  it("announces a confirmation in a polite live region and removes it after six seconds", () => {
+    const { push } = setup();
+    expect(log()).toHaveAttribute("aria-live", "polite");
+    expect(log()).toHaveTextContent("");
+    push();
+    expect(log()).toHaveTextContent("Assigned to you");
+    wait(5900);
+    expect(log()).toHaveTextContent("Assigned to you");
+    wait(200);
+    expect(log()).not.toHaveTextContent("Assigned to you");
+  });
+
+  it("is dismissed by its named button, and the button does not steal focus from the page", () => {
+    const { go, push } = setup();
+    go.focus();
+    push();
+    expect(go).toHaveFocus();
+    act(() => screen.getByRole("button", { name: "Dismiss notification" }).click());
+    expect(toasts()).toHaveLength(0);
+  });
+
+  describe("dismissing from the keyboard keeps focus on the page", () => {
+    const close = (i: number) => screen.getAllByRole("button", { name: "Dismiss notification" })[i];
+    const press = (el: HTMLElement) => act(() => el.click());
+
+    it("moves focus to the next toast's button", () => {
+      const { go, push } = setup();
+      go.focus();
+      push();
+      push();
+      act(() => close(0).focus());
+      press(close(0));
+      expect(toasts()).toHaveLength(1);
+      expect(close(0)).toHaveFocus();
+    });
+
+    it("still returns to where focus came from after moving through two toasts", () => {
+      const { go, push } = setup();
+      go.focus();
+      push();
+      push();
+      act(() => close(0).focus());
+      press(close(0));
+      press(close(0));
+      expect(toasts()).toHaveLength(0);
+      expect(go).toHaveFocus();
+    });
+
+    it("returns focus to where it was before it entered the toasts when none is left", () => {
+      const { go, push } = setup();
+      go.focus();
+      push();
+      act(() => close(0).focus());
+      press(close(0));
+      expect(toasts()).toHaveLength(0);
+      expect(go).toHaveFocus();
+    });
+
+    it("falls back to the page's main area when that element is gone", () => {
+      vi.useFakeTimers();
+      let hideGo: () => void = () => {};
+      function Page() {
+        const [shown, setShown] = useState(true);
+        hideGo = () => setShown(false);
+        const toast = useToast();
+        return (
+          <main>
+            {shown && (
+              <button type="button" onClick={() => toast("Hi")}>
+                Go
+              </button>
+            )}
+          </main>
+        );
+      }
+      render(
+        <ToastHost>
+          <Page />
+        </ToastHost>,
+      );
+      const go = screen.getByRole("button", { name: "Go" });
+      go.focus();
+      act(() => go.click());
+      // Focus enters the toast from Go, so Go is recorded as the origin; then Go is removed while focus is in the toast.
+      act(() => close(0).focus());
+      act(() => hideGo());
+      expect(screen.queryByRole("button", { name: "Go" })).toBeNull();
+      press(close(0));
+      expect(document.body).not.toHaveFocus();
+      expect(screen.getByRole("main")).toHaveFocus();
+    });
+
+    it("leaves focus alone when the dismissed toast's button did not have it", () => {
+      vi.useFakeTimers();
+      function Page() {
+        const toast = useToast();
+        return (
+          <main>
+            <button type="button" onClick={() => toast("Hi")}>
+              Go
+            </button>
+          </main>
+        );
+      }
+      render(
+        <ToastHost>
+          <Page />
+        </ToastHost>,
+      );
+      const go = screen.getByRole("button", { name: "Go" });
+      act(() => go.click());
+      act(() => go.click());
+      go.focus();
+      press(close(0)); // a programmatic click does not move focus
+      expect(toasts()).toHaveLength(1);
+      expect(go).toHaveFocus();
+    });
+
+    it("does not take a toast's own button for the place focus came from", () => {
+      const { go, push } = setup();
+      go.focus();
+      push();
+      push();
+      act(() => close(0).focus());
+      act(() => close(1).focus()); // Tab from one toast's button to the next
+      press(close(1));
+      press(close(0));
+      expect(toasts()).toHaveLength(0);
+      expect(go).toHaveFocus();
+    });
+  });
+
+  it("stops the clock while the pointer is over it and resumes with the time that was left", () => {
+    const { push } = setup();
+    push();
+    wait(4000);
+    fireEvent.mouseEnter(toasts()[0]);
+    wait(60000);
+    expect(toasts()).toHaveLength(1);
+    fireEvent.mouseLeave(toasts()[0]);
+    wait(1900);
+    expect(toasts()).toHaveLength(1);
+    wait(200);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it("stops the clock while focus is inside it, and starts it again when focus leaves", () => {
+    const { go, push } = setup();
+    push();
+    const close = screen.getByRole("button", { name: "Dismiss notification" });
+    act(() => close.focus());
+    wait(60000);
+    expect(toasts()).toHaveLength(1);
+    act(() => go.focus());
+    wait(5900);
+    expect(toasts()).toHaveLength(1);
+    wait(200);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it("shows three at a time and lets the rest wait, each getting its full time once shown", () => {
+    const { push } = setup("Comment added");
+    for (let i = 0; i < 5; i++) push();
+    expect(toasts()).toHaveLength(3);
+    wait(6100);
+    expect(toasts()).toHaveLength(2);
+    wait(6100);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it("leaves no timer running once it is gone", () => {
+    const { push } = setup();
+    push();
+    cleanup();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

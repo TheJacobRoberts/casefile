@@ -60,7 +60,7 @@ export function CaseDetail({
   const clearHighlight = (anchor: string) => setHighlight((h) => (h === anchor ? null : h));
 
   return (
-    <article>
+    <article className="case-view">
       {onBack && (
         <p>
           <a

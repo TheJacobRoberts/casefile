@@ -5,6 +5,7 @@ import { can } from "./permissions";
 import type { AccountContext, Case, CaseAction, Me } from "./types";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
+import { useToast } from "./ui/Toast";
 import { useSubmit } from "./useApi";
 
 type DialogKind = "close" | "request";
@@ -32,6 +33,7 @@ export function CaseControls({
   onChanged: () => void;
 }) {
   const submit = useSubmit();
+  const toast = useToast();
   const [comment, setComment] = useState("");
   const [resolution, setResolution] = useState("");
   const [assignee, setAssignee] = useState("");
@@ -74,9 +76,11 @@ export function CaseControls({
   const base = `/v1/cases/${encodeURIComponent(kase.id)}`;
   const closed = kase.status === "closed";
 
-  // Runs a mutation, then refreshes case, timeline, account and actions. A 409
-  // means the page was out of date, so it refreshes then too.
-  async function act(fn: () => Promise<unknown>, after?: () => void, focus: FocusTarget = "bar") {
+  // Runs a mutation, then refreshes case, timeline, account and actions and
+  // confirms with one toast, saying what the server accepted. A 409 means the
+  // page was out of date, so it refreshes then too; a failure toasts nothing
+  // (its alert stays where it was), and neither does a submit that was ignored.
+  async function act(fn: () => Promise<unknown>, confirmation: string, after?: () => void, focus: FocusTarget = "bar") {
     const startedFrom = document.activeElement;
     const result = await submit.run(async () => {
       try {
@@ -90,6 +94,7 @@ export function CaseControls({
     if (result === "ignored") return;
     if (result === "ok") {
       after?.();
+      toast(confirmation);
       onChanged();
       refocus.current = { target: focus, startedFrom };
     } else {
@@ -132,7 +137,7 @@ export function CaseControls({
     <section aria-label="Case controls" className="actionbar" tabIndex={-1} ref={bar}>
       <div className="actionbar-row">
         {!closed && can(me, "assign", { caseAssignee: kase.assignee }) && kase.assignee !== me.id && (
-          <Button disabled={submit.pending} onClick={() => act(() => send("PUT", `${base}/assignee`, { assignee: me.id }))}>
+          <Button disabled={submit.pending} onClick={() => act(() => send("PUT", `${base}/assignee`, { assignee: me.id }), "Assigned to you")}>
             Assign to me
           </Button>
         )}
@@ -142,7 +147,7 @@ export function CaseControls({
             className="actionbar-reassign"
             onSubmit={(e) => {
               e.preventDefault();
-              if (assignee) void act(() => send("PUT", `${base}/assignee`, { assignee }), () => setAssignee(""));
+              if (assignee) void act(() => send("PUT", `${base}/assignee`, { assignee }), `Reassigned to ${assignee}`, () => setAssignee(""));
             }}
           >
             <label>
@@ -169,7 +174,7 @@ export function CaseControls({
         )}
 
         {closed && can(me, "reopen") && (
-          <Button disabled={submit.pending} onClick={() => act(() => send("POST", `${base}/reopen`, {}))}>
+          <Button disabled={submit.pending} onClick={() => act(() => send("POST", `${base}/reopen`, {}), "Case reopened")}>
             Reopen case
           </Button>
         )}
@@ -194,7 +199,7 @@ export function CaseControls({
           onSubmit={(e) => {
             e.preventDefault();
             if (comment.trim())
-              void act(() => send("POST", `${base}/comments`, { text: comment.trim() }), () => setComment(""), "comment");
+              void act(() => send("POST", `${base}/comments`, { text: comment.trim() }), "Comment added", () => setComment(""), "comment");
           }}
         >
           <label>
@@ -228,7 +233,7 @@ export function CaseControls({
             ref={confirmBtn}
             variant="primary"
             disabled={submit.pending || !resolution}
-            onClick={() => void act(() => send("POST", `${base}/close`, { resolution }), () => { setResolution(""); setDialogKind(null); })}
+            onClick={() => void act(() => send("POST", `${base}/close`, { resolution }), `Case closed as ${resolution}`, () => { setResolution(""); setDialogKind(null); })}
           >
             Confirm close
           </Button>
@@ -253,7 +258,7 @@ export function CaseControls({
             variant="primary"
             disabled={submit.pending}
             onClick={() => {
-              if (kind) void act(() => send("POST", `${base}/actions`, { kind }), () => setDialogKind(null));
+              if (kind) void act(() => send("POST", `${base}/actions`, { kind }), kind === "freeze" ? "Freeze requested" : "Unfreeze requested", () => setDialogKind(null));
             }}
           >
             {kind === "unfreeze" ? "Send unfreeze request" : "Send freeze request"}

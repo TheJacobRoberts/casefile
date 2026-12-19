@@ -8,6 +8,7 @@ import { getToken, subscribe } from "./auth";
 import { MeContext } from "./me";
 import { can } from "./permissions";
 import type { Me } from "./types";
+import { ToastHost } from "./ui/Toast";
 import { useMediaQuery } from "./ui/useMediaQuery";
 import { useApi } from "./useApi";
 
@@ -79,15 +80,17 @@ function SignedIn() {
 
   return (
     <MeContext.Provider value={me}>
-      <Shell
-        section={hash === "#/approvals" ? "approvals" : "queue"}
-        user={user}
-        showApprovals={can(user, "approve", { requestedBy: "someone" })}
-        go={go}
-      >
-        {me.state === "error" && <p role="alert">Could not load your account: {me.message}</p>}
-        {page}
-      </Shell>
+      <ToastHost>
+        <Shell
+          section={hash === "#/approvals" ? "approvals" : "queue"}
+          user={user}
+          showApprovals={can(user, "approve", { requestedBy: "someone" })}
+          go={go}
+        >
+          {me.state === "error" && <p role="alert">Could not load your account: {me.message}</p>}
+          {page}
+        </Shell>
+      </ToastHost>
     </MeContext.Provider>
   );
 }

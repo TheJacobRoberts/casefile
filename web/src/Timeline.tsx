@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { formatTime } from "./format";
 import { eventAnchor } from "./evidence";
 import type { CaseEvent } from "./types";
@@ -95,7 +96,11 @@ function Payload({ payload, announce }: { payload: CaseEvent["payload"]; announc
 // The case's events, oldest first, on a rail with one node per event. The
 // node's shape shows who acted (circle human, diamond agent, square system) and
 // the actor's kind is also written out, so shape and text carry it, not colour.
-// highlight is the DOM id of the item an evidence chip just jumped to.
+// highlight is the DOM id of the item an evidence chip just jumped to. An item
+// that was not in the list when the timeline first showed (it arrived with a
+// refetch after a change) carries data-new, which plays a one-off wash fade;
+// that is decoration, separate from data-hit, and the list as first loaded
+// never gets it.
 export function Timeline({
   events,
   highlight,
@@ -108,6 +113,7 @@ export function Timeline({
   // Says a copy outcome through the page's one status line.
   announce: (msg: string) => void;
 }) {
+  const [first] = useState(() => new Set(events.map((e) => e.id)));
   return (
     <ol className="timeline" role="list">
       {events.map((e) => {
@@ -119,6 +125,7 @@ export function Timeline({
             id={anchor}
             tabIndex={-1}
             data-hit={highlight === anchor ? "true" : undefined}
+            data-new={first.has(e.id) ? undefined : "true"}
             onBlur={(ev) => {
               if (!ev.currentTarget.contains(ev.relatedTarget)) onBlurItem(anchor);
             }}
