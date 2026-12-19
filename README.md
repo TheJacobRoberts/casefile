@@ -81,7 +81,7 @@ Shot list for the recording:
 1. Start from a fresh stack with `make down`, `make up`, then `make seed-card-testing`. Five small payments go in through ingest. (`make demo` freezes its own case, so on a stack it has run on, the page offers "Request unfreeze" instead.)
 2. Run `make web-dev`, open http://localhost:5173 and sign in as `analyst-1`. The new case is the only `card_testing` case in the queue (every demo case scores 60 and the queue sorts by score, then age, so it is not at the top on a stack that has run before).
 3. Open the case: the AI recommendation (verdict, reasoning, cited evidence), the account's recent payments (the table has a device column), linked accounts, and the timeline.
-4. As `analyst-1`, use "Request freeze".
+4. As `analyst-1`, use "Request freeze" and confirm it in the dialog ("Send freeze request").
 5. Sign out, sign in as `lead-1`, open Approvals, approve with a reason.
 6. The account shows `frozen`. Optionally show the record on `actions.events` with `docker compose exec redpanda rpk topic consume actions.events -o -1 -n 1`.
 7. Query the audit log as the lead (`/v1/audit/log?case_id=...`): `scorer`, `triage-agent`, `analyst-1` and `lead-1` entries.
@@ -89,17 +89,27 @@ Shot list for the recording:
 
 ### Screenshots
 
-Taken with `make screenshots` against the Compose stack after `make demo`, with the stub model.
+The UI shots were taken with `make screenshots` against the Compose stack after `make demo`, with the stub model, in the light theme (left) and the dark theme (right). The data is synthetic; the times and account ids are those of that run.
 
-**A card-testing case.** The agent's advice and the evidence it cites, the timeline from the scorer's rule hit to the executed freeze, and the frozen account with its payments.
+**The queue.** Open cases sorted by score then age, with the status, rule and assignee filters. On a wide screen the queue stays on the left and the open case shows beside it.
 
-![Case page: recommendation, timeline from rule hit to executed freeze, frozen account](docs/images/case.png)
+| Light | Dark |
+|---|---|
+| ![Case queue, light theme: filters and four open cases with score, status and age](docs/images/queue-light.png) | ![Case queue, dark theme: filters and four open cases with score, status and age](docs/images/queue-dark.png) |
 
-**Four-eyes approval.** A lead's queue of pending freeze requests. Approving or rejecting needs a reason, and nobody can approve their own request.
+**A card-testing case.** The agent's advice and the evidence it cites, the timeline from the scorer's rule hit to the executed freeze, and the frozen account with its payments and action history.
 
-![Approvals page with one pending freeze request](docs/images/approvals.png)
+| Light | Dark |
+|---|---|
+| ![Case page, light theme: advice only recommendation, timeline from rule hit to executed freeze, frozen account](docs/images/case-light.png) | ![Case page, dark theme: advice only recommendation, timeline from rule hit to executed freeze, frozen account](docs/images/case-dark.png) |
 
-**The Grafana overview** (top three rows) after two minutes of synthetic traffic: all five services up, request rates and latency, consumer lag, scoring latency and the outbox.
+**Four-eyes approval.** A lead's list of pending freeze requests. Approving or rejecting needs a reason, and nobody can approve their own request. (Taken after `make seed-card-testing` and a freeze request from `analyst-1`, so one request is pending.)
+
+| Light | Dark |
+|---|---|
+| ![Approvals page, light theme: one pending freeze request with a reason field, Approve and Reject](docs/images/approvals-light.png) | ![Approvals page, dark theme: one pending freeze request with a reason field, Approve and Reject](docs/images/approvals-dark.png) |
+
+**The Grafana overview** (top three rows, an earlier run than the UI shots) after two minutes of synthetic traffic: all five services up, request rates and latency, consumer lag, scoring latency and the outbox.
 
 ![Grafana overview dashboard: health, requests and latency, pipeline](docs/images/grafana.png)
 

@@ -100,7 +100,7 @@ secrets-scan: ## Scan every branch's git history for secrets with gitleaks (Dock
 a11y: web-build ## axe-core scan of every UI screen in both themes, plus reflow checks, in the pinned Playwright image against a mocked backoffice (Docker; no stack needed; not part of verify)
 	bash scripts/a11y.sh
 
-screenshots: web-build ## PNGs of the UI, Grafana and the README diagram in screenshots/ (needs a running, seeded stack: make demo; not part of verify)
+screenshots: web-build ## PNGs of the UI (light and dark), Grafana and the README diagram in screenshots/ (needs a running, seeded stack: make demo; not part of verify)
 	bash scripts/screenshots.sh
 
 kind-up: ## Create the kind cluster (if missing), build and load the images, deploy everything and wait (needs Docker, kubectl)
