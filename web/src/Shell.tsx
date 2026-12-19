@@ -25,8 +25,19 @@ export function Shell({
 }) {
   return (
     <div className="shell">
-      <aside className="rail">
-        <span className="brand rail-brand">Casefile</span>
+      <a
+        href="#main"
+        className="skip-link"
+        onClick={(e) => {
+          // The address is the router (#/...), so a fragment link must not change it.
+          e.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+      >
+        Skip to content
+      </a>
+      <header className="rail">
+        <h1 className="brand rail-brand">Casefile</h1>
         <nav aria-label="Main" className="rail-nav">
           <RailLink href="#/" label="Queue" icon={ListChecks} active={section === "queue"} go={go} />
           {showApprovals && (
@@ -34,16 +45,20 @@ export function Shell({
           )}
         </nav>
         <ThemeToggle />
-      </aside>
+      </header>
       <div className="shell-main">
-        <p className="dev-strip">
-          <Icon icon={TriangleAlert} />
-          <span>Development sign-in</span>
-        </p>
-        <header className="topbar">
-          <IdentityMenu user={user} />
-        </header>
-        <main>{children}</main>
+        <section aria-label="Session">
+          <p className="dev-strip">
+            <Icon icon={TriangleAlert} />
+            <span>Development sign-in</span>
+          </p>
+          <div className="topbar">
+            <IdentityMenu user={user} />
+          </div>
+        </section>
+        <main id="main" tabIndex={-1}>
+          {children}
+        </main>
       </div>
     </div>
   );

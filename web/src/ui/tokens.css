@@ -99,6 +99,7 @@
   --col-status: 9.5rem;
   --col-assignee: 5rem;
   --col-age: 6.5rem;
+  --width-queue-table: 35rem; /* the five fixed columns above; narrower screens scroll the table in its box */
   --score-num-width: 3ch;
   --meter-seg: 0.75rem;
   --meter-height: 0.25rem;

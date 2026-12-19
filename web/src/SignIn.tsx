@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { DEV_USERS, setToken } from "./auth";
+import { useTitle } from "./useTitle";
 import { Button } from "./ui/Button";
 import { Field } from "./ui/Field";
 import { Icon } from "./ui/Icon";
@@ -8,6 +9,7 @@ import { ThemeToggle } from "./ui/ThemeToggle";
 
 export function SignIn() {
   const [pasted, setPasted] = useState("");
+  useTitle("Sign in");
 
   return (
     <main className="signin">

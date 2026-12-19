@@ -163,105 +163,113 @@ export function Queue({
         Sorted by score (highest first), then age. Keys: <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> opens, <kbd>/</kbd> filters.
       </p>
 
-      <table className="queue-table" aria-busy={result.state === "loading"}>
-        <colgroup>
-          <col className="col-rule" />
-          <col className="col-score" />
-          <col className="col-status" />
-          <col className="col-assignee" />
-          <col className="col-account" />
-          <col className="col-age" />
-        </colgroup>
-        <thead>
-          <tr>
-            <th scope="col">Rule</th>
-            <th scope="col">Score</th>
-            <th scope="col">Status</th>
-            <th scope="col">Assignee</th>
-            <th scope="col" className="col-account">
-              Account
-            </th>
-            <th scope="col">Created</th>
-          </tr>
-        </thead>
-        <tbody>
-          {result.state === "loading" &&
-            Array.from({ length: SKELETON_ROWS }, (_, i) => (
-              <tr key={i} className="row-skeleton" aria-hidden="true">
-                {[0, 1, 2, 3, 4, 5].map((c) => (
-                  <td key={c} className={c === 4 ? "col-account" : undefined}>
-                    <span className="skeleton" />
-                  </td>
-                ))}
+      {/* A narrow screen scrolls the table inside its box, never the page (WCAG 1.4.10). With
+          rows, their links are focusable and bring the box with them; without (loading, empty,
+          failed) the box itself must be reachable by keyboard to be scrolled. */}
+      <div
+        className="table-scroll"
+        {...(cases.length === 0 && { role: "region", "aria-label": "Case list", tabIndex: 0 })}
+      >
+        <table className="queue-table" aria-busy={result.state === "loading"}>
+          <colgroup>
+            <col className="col-rule" />
+            <col className="col-score" />
+            <col className="col-status" />
+            <col className="col-assignee" />
+            <col className="col-account" />
+            <col className="col-age" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Rule</th>
+              <th scope="col">Score</th>
+              <th scope="col">Status</th>
+              <th scope="col">Assignee</th>
+              <th scope="col" className="col-account">
+                Account
+              </th>
+              <th scope="col">Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.state === "loading" &&
+              Array.from({ length: SKELETON_ROWS }, (_, i) => (
+                <tr key={i} className="row-skeleton" aria-hidden="true">
+                  {[0, 1, 2, 3, 4, 5].map((c) => (
+                    <td key={c} className={c === 4 ? "col-account" : undefined}>
+                      <span className="skeleton" />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            {result.state === "error" && (
+              <tr className="row-state">
+                <td colSpan={6}>
+                  <p role="alert">Could not load cases: {result.message}</p>
+                </td>
+              </tr>
+            )}
+            {result.state === "ok" && cases.length === 0 && (
+              <tr className="row-state">
+                <td colSpan={6}>
+                  <EmptyState status={status} rule={rule} assignee={assignee} />
+                </td>
+              </tr>
+            )}
+            {cases.map((c) => (
+              <tr
+                key={c.id}
+                data-cursor={c.id === cursor}
+                aria-current={c.id === openId ? "true" : undefined}
+                className={c.id === openId ? "row-open" : undefined}
+              >
+                <td>
+                  <a
+                    href={`#/cases/${c.id}`}
+                    ref={(el) => {
+                      if (el) links.current.set(c.id, el);
+                      else links.current.delete(c.id);
+                    }}
+                    onFocus={() => setCursor(c.id)}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      open(c.id);
+                    }}
+                  >
+                    {c.id === openId && <Icon icon={ChevronRight} />}
+                    {ruleLabel(c.rule)}
+                  </a>
+                </td>
+                <td>
+                  <ScoreMeter score={c.score} />
+                </td>
+                <td>
+                  <Badge tone={STATUS_TONE[c.status] ?? "closed"}>{statusLabel(c.status, c.resolution)}</Badge>
+                </td>
+                <td>
+                  {c.assignee ? (
+                    <span className="initials mono" title={c.assignee}>
+                      <span aria-hidden="true">{initials(c.assignee)}</span>
+                      <span className="sr-only">{c.assignee}</span>
+                    </span>
+                  ) : (
+                    <span className="initials initials-none">
+                      <span aria-hidden="true">&ndash;</span>
+                      <span className="sr-only">unassigned</span>
+                    </span>
+                  )}
+                </td>
+                <td className="col-account mono" title={c.account_id}>
+                  {c.account_id}
+                </td>
+                <td className="muted">
+                  <RelativeTime iso={c.created_at} />
+                </td>
               </tr>
             ))}
-          {result.state === "error" && (
-            <tr className="row-state">
-              <td colSpan={6}>
-                <p role="alert">Could not load cases: {result.message}</p>
-              </td>
-            </tr>
-          )}
-          {result.state === "ok" && cases.length === 0 && (
-            <tr className="row-state">
-              <td colSpan={6}>
-                <EmptyState status={status} rule={rule} assignee={assignee} />
-              </td>
-            </tr>
-          )}
-          {cases.map((c) => (
-            <tr
-              key={c.id}
-              data-cursor={c.id === cursor}
-              aria-current={c.id === openId ? "true" : undefined}
-              className={c.id === openId ? "row-open" : undefined}
-            >
-              <td>
-                <a
-                  href={`#/cases/${c.id}`}
-                  ref={(el) => {
-                    if (el) links.current.set(c.id, el);
-                    else links.current.delete(c.id);
-                  }}
-                  onFocus={() => setCursor(c.id)}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    open(c.id);
-                  }}
-                >
-                  {c.id === openId && <Icon icon={ChevronRight} />}
-                  {ruleLabel(c.rule)}
-                </a>
-              </td>
-              <td>
-                <ScoreMeter score={c.score} />
-              </td>
-              <td>
-                <Badge tone={STATUS_TONE[c.status] ?? "closed"}>{statusLabel(c.status, c.resolution)}</Badge>
-              </td>
-              <td>
-                {c.assignee ? (
-                  <span className="initials mono" title={c.assignee}>
-                    <span aria-hidden="true">{initials(c.assignee)}</span>
-                    <span className="sr-only">{c.assignee}</span>
-                  </span>
-                ) : (
-                  <span className="initials initials-none">
-                    <span aria-hidden="true">&ndash;</span>
-                    <span className="sr-only">unassigned</span>
-                  </span>
-                )}
-              </td>
-              <td className="col-account mono" title={c.account_id}>
-                {c.account_id}
-              </td>
-              <td className="muted">
-                <RelativeTime iso={c.created_at} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
       {result.state === "loading" && <p role="status" className="sr-only">Loading cases…</p>}
     </section>
   );

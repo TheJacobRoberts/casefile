@@ -92,7 +92,9 @@ function ApprovalRow({
           <dt>Case</dt>
           <dd>
             <CopyValue value={action.case_id} announce={announce} />
-            <a href={`#/cases/${action.case_id}`}>Open case</a>
+            <a href={`#/cases/${action.case_id}`} className="link-target">
+              Open case
+            </a>
           </dd>
         </div>
       </dl>

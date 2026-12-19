@@ -65,6 +65,7 @@ export function CaseDetail({
         <p>
           <a
             href="#/"
+            className="link-target"
             onClick={(e) => {
               e.preventDefault();
               onBack();

@@ -8,6 +8,7 @@ import { getToken, subscribe } from "./auth";
 import { MeContext } from "./me";
 import { can } from "./permissions";
 import type { Me } from "./types";
+import { useTitle } from "./useTitle";
 import { ToastHost } from "./ui/Toast";
 import { useMediaQuery } from "./ui/useMediaQuery";
 import { useApi } from "./useApi";
@@ -43,6 +44,7 @@ function SignedIn() {
 
   const match = /^#\/cases\/([^/]+)$/.exec(hash);
   const caseId = match ? match[1] : null;
+  useTitle(hash === "#/approvals" ? "Approvals" : caseId ? `Case ${caseId}` : "Case queue");
   const wide = useMediaQuery(WIDE);
   // The queue's filters and cursor live here so they survive the queue being
   // replaced by a case page on the two-page layout.
