@@ -13,6 +13,11 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       globals: true,
       setupFiles: ["./src/test-setup.ts"],
+      // The 5s default is too tight when Docker, the Go tests or Chrome share the machine (make
+      // verify, a review run): a slow test then times out although nothing is wrong. A hung test
+      // still fails, 10s later.
+      testTimeout: 15_000,
+      hookTimeout: 15_000,
     },
   };
 });

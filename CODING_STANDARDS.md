@@ -36,3 +36,13 @@ Every guarantee written down is one the code keeps: doc comments, test names, `d
 - CLAUDE.md holds only what every agent needs on every task (invariants, commands, pointers). Area detail goes in `docs/design/`. A change never deletes another area's text.
 - A hand-copied list that mirrors server code (option lists in `web/`, the permission mirror) carries a comment naming its source of truth.
 - Shell scripts pass shellcheck. A pattern that detects output matches only the exact line the producer prints, not the producer's own source or a trace of it.
+
+## Web UI
+
+Mechanical rules live in `make verify` (tokens only, banned visual patterns, motion tokens); these are the judgement calls.
+
+- jsdom is not evidence for focus, layout, scroll, contrast or forced colours: verify those in real Chrome. jsdom keeps focus on a disabled button where Chrome drops it to `<body>`, so a focus test drops focus first, the way a browser would.
+- After any request, removal or dismissal, focus lands on a named element and never on `<body>`; code that restores focus yields to a user who has moved it.
+- A test of CSS structure or cascade renders the real components, not a hand-built fixture that drifts from the markup.
+- A guard over a list is tested in the middle of the list, not only at its ends, so swapping "next" for "previous" fails a test.
+- A measured number in docs names the viewport and the run, and a range is quoted as a range.

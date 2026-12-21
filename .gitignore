@@ -1,5 +1,6 @@
 *.local.md
-.claude
+.claude/*
+!.claude/agents/
 web/node_modules
 web/dist
 deploy/k8s/overlays/.stamp.*
@@ -21,3 +22,6 @@ crash.log
 !terraform.tfvars.example
 deploy/terraform/build/
 screenshots/
+
+web/.stryker-tmp/
+web/reports/

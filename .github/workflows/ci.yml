@@ -55,6 +55,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
+  # axe-core over every UI screen in both themes, in the pinned Playwright image against a
+  # mocked backoffice (no Compose stack, no network inside the container). Not part of make
+  # verify: it pulls a ~1 GB image and takes about a minute and a half.
+  a11y:
+    name: accessibility scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: make a11y
+
   image:
     name: image build
     runs-on: ubuntu-latest
