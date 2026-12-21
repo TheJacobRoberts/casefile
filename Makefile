@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build a11y screenshots mutate secrets-scan kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
+.PHONY: help up down demo seed-card-testing seed-shared-device-ring seed-velocity-burst seed-background load load-check evals evals-live generate generate-check lint test web-install web-dev web-test web-typecheck web-build a11y screenshots mutate mutate-web secrets-scan kind-up kind-down kind-demo k8s-validate tf-fmt tf-validate tf-lint aws-bundle tf-plan tf-apply tf-destroy verify
 
 help: ## List targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "%-16s %s\n", $$1, $$2}'
@@ -96,6 +96,9 @@ GITLEAKS_IMAGE := zricethezav/gitleaks:v8.30.1
 
 secrets-scan: ## Scan every branch's git history for secrets with gitleaks (Docker; config in .gitleaks.toml; not part of verify)
 	docker run --rm -v "$(CURDIR):/repo:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' $(GITLEAKS_IMAGE) git /repo --config /repo/.gitleaks.toml --log-opts="--all" --redact --no-banner -v
+
+mutate-web: web/node_modules/.package-lock.json ## Mutation-test the analyst UI with Stryker, changed lines only: DIFF=HEAD (default) or another revision, FILES="src/Queue.tsx ..." for whole files; survivors are untested behaviour; not part of verify
+	bash scripts/mutate-web.sh
 
 a11y: web-build ## axe-core scan of every UI screen in both themes, plus reflow checks, in the pinned Playwright image against a mocked backoffice (Docker; no stack needed; not part of verify)
 	bash scripts/a11y.sh
